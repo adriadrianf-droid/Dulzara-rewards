@@ -1,0 +1,1199 @@
+# PROYECTO: DULZARA REWARDS — PLATAFORMA DE FIDELIZACIÓN Y CRECIMIENTO COMERCIAL
+
+## 1. Rol y objetivo general
+
+Actúa como un equipo especializado en ingeniería de software Full Stack, arquitectura de bases de datos, ciberseguridad, diseño UI/UX, comercio electrónico, marketing relacional, fidelización de clientes y gestión empresarial.
+
+Desarrolla una aplicación web profesional, completamente funcional, segura, escalable y visualmente atractiva llamada **Dulzara Rewards**.
+
+Dulzara es una tienda colombiana de maquillaje, skincare y accesorios ubicada en Barranquilla, cuya identidad visual es femenina, juvenil, elegante, adorable y basada principalmente en tonos rosa pastel.
+
+Actualmente, Dulzara cuenta con una tienda virtual en https://dulzara.vercel.app/, canales de atención mediante WhatsApp Business y presencia en redes sociales.
+
+La nueva plataforma tendrá como finalidad:
+
+- Incrementar las ventas recurrentes.
+- Aumentar la fidelización de las clientas.
+- Captar nuevas compradoras mediante referidos.
+- Incrementar el valor promedio de cada pedido.
+- Desarrollar estrategias personalizadas de recompra.
+- Construir una comunidad alrededor de la marca.
+- Proteger la rentabilidad del negocio.
+- Obtener información útil para la toma de decisiones comerciales.
+
+No desarrolles únicamente una demostración visual. Construye un sistema real con autenticación, persistencia de datos, funcionalidades operativas y un panel administrativo completo.
+
+---
+
+## 2. Arquitectura obligatoria de Firebase
+
+### 2.1. Proyectos independientes
+
+Es absolutamente indispensable que Dulzara Store y Dulzara Rewards utilicen **dos proyectos de Firebase diferentes**, aunque ambos sean administrados desde la misma cuenta de Google.
+
+**Proyecto Firebase 1: Dulzara Store**
+
+Corresponde al proyecto existente de la tienda virtual principal.
+
+Gestionará sus funcionalidades actuales, incluyendo:
+
+- Productos.
+- Catálogo.
+- Categorías.
+- Marcas.
+- Precios.
+- Inventario y disponibilidad.
+- Demás funcionalidades existentes.
+
+No eliminar, reemplazar, migrar ni modificar innecesariamente la base de datos actual de la tienda.
+
+**Proyecto Firebase 2: Dulzara Rewards**
+
+Crear o conectar un nuevo proyecto de Firebase independiente, preferiblemente denominado `dulzara-rewards`, sujeto a la disponibilidad del identificador.
+
+Este proyecto gestionará:
+
+- Cuentas de clientas.
+- Autenticación.
+- Perfiles.
+- Puntos.
+- Recompensas.
+- Referidos.
+- Historial de compras elegibles.
+- Niveles de fidelización.
+- Notificaciones.
+- Configuraciones administrativas.
+- Campañas de recompra.
+- Estadísticas comerciales.
+- Auditoría de operaciones.
+
+### 2.2. Cuotas gratuitas de Firebase
+
+La arquitectura debe utilizar dos proyectos independientes con Cloud Firestore Standard y una base de datos gratuita elegible en cada proyecto.
+
+Cada proyecto dispone de las siguientes cuotas gratuitas estándar:
+
+- 50.000 lecturas de documentos diarias.
+- 20.000 escrituras de documentos diarias.
+- 20.000 eliminaciones de documentos diarias.
+- 1 GiB de almacenamiento.
+- 10 GiB mensuales de transferencia saliente de datos.
+
+En conjunto, ambos proyectos dispondrían de:
+
+- 100.000 lecturas diarias.
+- 40.000 escrituras diarias.
+- 40.000 eliminaciones diarias.
+- 2 GiB de almacenamiento distribuido.
+- 20 GiB mensuales de transferencia saliente distribuida.
+
+Estas cuotas son independientes. Cada proyecto únicamente puede utilizar su propia cuota, sin transferir operaciones sobrantes al otro.
+
+No crear simplemente dos aplicaciones web dentro del mismo proyecto Firebase, porque esto provocaría que compartieran las cuotas de Cloud Firestore.
+
+No utilizar mecanismos de rotación de proyectos para evadir límites de uso.
+
+Verificar que ambos proyectos tengan identificadores `projectId` diferentes.
+
+Priorizar proyectos estándar administrados directamente por el propietario mediante Firebase Console. Si Google AI Studio genera automáticamente un proyecto con cuotas, edición o condiciones diferentes, informar de ello y proporcionar instrucciones para conectar un proyecto Firebase Standard independiente.
+
+No habilitar facturación, servicios de pago ni suscripciones adicionales sin autorización expresa del propietario.
+
+### 2.3. Independencia e integración
+
+Ambas aplicaciones deben conservar su independencia operativa, pero estar preparadas para comunicarse mediante una integración segura.
+
+Dulzara Rewards no debe duplicar todo el catálogo de Dulzara Store ni consultar constantemente la base de datos de la tienda.
+
+La comunicación debe realizarse mediante endpoints seguros, operaciones puntuales y datos estrictamente necesarios.
+
+Para acreditar puntos, utilizar un identificador único de venta, el importe elegible, el identificador de la clienta y el estado de la compra.
+
+Si la integración automática con la tienda existente todavía no está disponible, implementar inicialmente un sistema administrativo de registro y validación manual de compras.
+
+La aplicación debe funcionar correctamente incluso mientras la integración automática se encuentra pendiente.
+
+---
+
+## 3. Tecnologías y estructura del proyecto
+
+Utilizar una arquitectura moderna, mantenible y preparada para producción.
+
+Tecnologías preferidas:
+
+- React.
+- TypeScript.
+- Tailwind CSS.
+- Firebase Authentication.
+- Cloud Firestore.
+- Firebase Security Rules.
+- Firebase Admin SDK exclusivamente en el servidor.
+- Backend seguro mediante Node.js o una alternativa compatible con el entorno de despliegue.
+- Componentes reutilizables.
+- Diseño responsive.
+- Arquitectura modular.
+
+Preparar el proyecto para exportarlo a GitHub y desplegarlo en Vercel cuando sea necesario.
+
+Incluir:
+
+- Variables de entorno.
+- Archivo `.env.example` sin credenciales reales.
+- Documentación README.
+- Reglas de seguridad de Firestore.
+- Configuración de índices.
+- Instrucciones de instalación y despliegue.
+- Manejo de errores.
+- Validaciones del frontend y backend.
+- Pruebas de las operaciones críticas.
+
+No incluir claves privadas, credenciales administrativas ni cuentas de servicio dentro del código público.
+
+No depender de servicios de inteligencia artificial de pago para el funcionamiento normal del programa.
+
+---
+
+## 4. Identidad visual y experiencia de usuario
+
+La aplicación debe mantener la esencia de Dulzara.
+
+### Estilo visual
+
+- Femenino.
+- Kawaii.
+- Juvenil.
+- Elegante.
+- Moderno.
+- Minimalista.
+- Acogedor.
+- Profesional.
+
+### Paleta de colores sugerida
+
+- Rosa pastel principal: #F8C8DC.
+- Rosa claro: #FCE7F3.
+- Rosa intenso: #D96C9D.
+- Blanco rosado: #FFF8FC.
+- Rosa oscuro para textos: #92365E.
+- Blanco: #FFFFFF.
+
+Utilizar colores con contraste suficiente para garantizar legibilidad.
+
+Emplear una tipografía elegante para títulos y una tipografía limpia y moderna para textos, datos e interfaces.
+
+Incorporar elementos visuales relacionados con corazones, estrellas, lazos, regalos y maquillaje, sin saturar el diseño.
+
+Permitir cargar el logo oficial de Dulzara desde el panel administrativo.
+
+El diseño debe transmitir que la clienta pertenece a un club de belleza exclusivo, sin parecer infantil ni una plantilla genérica.
+
+### Experiencia de usuario
+
+- Animaciones suaves y discretas.
+- Transiciones naturales.
+- Tarjetas visualmente atractivas.
+- Barras de progreso.
+- Microinteracciones.
+- Mensajes de confirmación agradables.
+- Diseño optimizado especialmente para dispositivos móviles.
+- Navegación intuitiva.
+- Carga rápida.
+- Estados de carga, error y ausencia de información.
+
+No mostrar elementos innecesarios, textos repetidos, botones sin funcionamiento ni estadísticas inventadas.
+
+---
+
+## 5. Página pública de Dulzara Rewards
+
+Crear una página de presentación del programa, accesible sin iniciar sesión.
+
+Debe contener:
+
+- Presentación de Dulzara Rewards.
+- Beneficios de pertenecer al programa.
+- Explicación de DulziPoints.
+- Funcionamiento de los referidos.
+- Niveles de fidelización cuando estén habilitados.
+- Preguntas frecuentes.
+- Términos y condiciones.
+- Política de tratamiento de datos.
+- Botón para crear una cuenta.
+- Botón para iniciar sesión.
+- Botón para visitar la tienda Dulzara.
+- Acceso a atención mediante WhatsApp.
+
+Utilizar mensajes atractivos como:
+
+**Tu amor por el maquillaje tiene recompensa.**
+
+**Compra, acumula y disfruta beneficios exclusivos.**
+
+**Las mejores amigas comparten sus secretos de belleza.**
+
+La página debe convencer a la visitante de unirse al programa mostrando beneficios reales y fáciles de comprender.
+
+---
+
+## 6. Registro e inicio de sesión
+
+Implementar Firebase Authentication.
+
+Permitir:
+
+- Registro mediante correo electrónico y contraseña.
+- Inicio de sesión mediante Google.
+- Recuperación de contraseña.
+- Verificación de correo electrónico cuando corresponda.
+- Cierre de sesión.
+- Edición de perfil.
+- Solicitud de eliminación de cuenta.
+
+El registro debe solicitar únicamente los datos necesarios:
+
+- Nombre.
+- Correo electrónico.
+- Número de WhatsApp.
+- Contraseña, cuando corresponda.
+- Código de referido opcional.
+
+La fecha de cumpleaños será opcional y únicamente deberá solicitarse si existe una finalidad claramente informada.
+
+Implementar una autorización independiente y opcional para comunicaciones comerciales.
+
+No condicionar el acceso al programa a la aceptación de publicidad.
+
+Utilizar mecanismos de identificación que permitan asociar de forma segura las compras realizadas por WhatsApp con la cuenta correspondiente.
+
+No permitir que una clienta reclame compras ajenas simplemente introduciendo un número de teléfono o identificador de pedido.
+
+---
+
+## 7. Panel personal: Mi Dulzara
+
+Una vez iniciada la sesión, mostrar un panel personalizado denominado **Mi Dulzara**.
+
+La página principal debe incluir:
+
+- Saludo personalizado.
+- Nombre de la clienta.
+- Nivel actual.
+- Saldo de DulziPoints disponibles.
+- Puntos pendientes de activación.
+- Equivalencia monetaria de los puntos.
+- Próximos puntos a vencer.
+- Barra de progreso hacia la siguiente recompensa.
+- Código personal de referido.
+- Resumen de compras.
+- Beneficios disponibles.
+- Promociones relevantes.
+- Actividad reciente.
+- Recomendaciones personalizadas.
+
+Crear las siguientes secciones:
+
+1. Inicio.
+2. Mis recompensas.
+3. Dulzara Besties.
+4. Mis compras.
+5. Mis beneficios.
+6. Notificaciones.
+7. Mi perfil.
+8. Ayuda.
+
+Incluir acceso directo a la tienda principal mediante un botón denominado «Ir de compras».
+
+No obligar a la clienta a iniciar sesión en Dulzara Rewards para consultar o comprar en la tienda principal.
+
+---
+
+## 8. Sistema de fidelización: DulziPoints
+
+Implementar un sistema de puntos acumulables denominado **DulziPoints**.
+
+### 8.1. Configuración inicial
+
+Utilizar las siguientes condiciones como valores iniciales configurables:
+
+- Por cada $1.000 COP en productos elegibles efectivamente pagados, otorgar 1 DulziPoint.
+- Cada DulziPoint equivale a $30 COP de descuento.
+- Recompensa ordinaria equivalente aproximadamente al 3% de la compra elegible.
+- Bono de bienvenida de 20 puntos para la primera compra no asociada a un referido.
+- Inscripción gratuita.
+
+Estas cantidades deben poder modificarse desde el panel administrativo.
+
+No dejar los valores económicos escritos de manera permanente en diferentes componentes del código.
+
+Utilizar una configuración centralizada y versionada que permita modificar las reglas sin alterar retroactivamente los beneficios ya adquiridos.
+
+### 8.2. Ejemplos de acumulación
+
+| Compra elegible | Puntos | Equivalencia |
+|---|---:|---:|
+| $10.000 | 10 | $300 |
+| $30.000 | 30 | $900 |
+| $50.000 | 50 | $1.500 |
+| $80.000 | 80 | $2.400 |
+| $100.000 | 100 | $3.000 |
+
+### 8.3. Reglas de acumulación
+
+Los puntos deben calcularse únicamente sobre el importe elegible de productos efectivamente pagados después de descuentos.
+
+No otorgar puntos sobre:
+
+- Domicilios.
+- Productos cancelados.
+- Compras fraudulentas.
+- Valores pagados utilizando puntos.
+- Productos devueltos.
+- Conceptos excluidos por la administración.
+
+Utilizar valores enteros para pesos colombianos y puntos.
+
+No utilizar números decimales de punto flotante para cálculos monetarios críticos.
+
+### 8.4. Estados de los puntos
+
+Implementar los siguientes estados:
+
+- Pendientes.
+- Disponibles.
+- Reservados.
+- Canjeados.
+- Vencidos.
+- Revertidos.
+
+Los puntos permanecerán pendientes hasta que la compra sea validada y entregada.
+
+Una vez cumplidas las condiciones, pasarán a estar disponibles.
+
+En caso de devolución, cancelación o fraude, realizar los ajustes correspondientes mediante movimientos auditables.
+
+No eliminar silenciosamente movimientos históricos.
+
+### 8.5. Condiciones de canje
+
+Configuración inicial:
+
+- Mínimo de 50 puntos para canjear.
+- Compra mínima de $30.000 COP en productos elegibles.
+- Descuento máximo del 10% del subtotal elegible.
+- Vigencia inicial de 180 días.
+- No convertir puntos en efectivo.
+- No transferir puntos entre cuentas.
+- No utilizar puntos para pagar domicilios.
+- No acumular descuentos con otros cupones, salvo autorización administrativa.
+
+Ejemplo: una clienta tiene 100 puntos equivalentes a $3.000 y realiza una compra elegible de $30.000. Podrá utilizar los 100 puntos, siempre que se cumplan las demás condiciones.
+
+Mostrar claramente cuánto puede utilizar y cuánto deberá pagar.
+
+Aplicar primero los puntos más próximos a vencer.
+
+### 8.6. Historial de movimientos
+
+Cada clienta debe poder consultar:
+
+- Fecha.
+- Concepto.
+- Puntos obtenidos.
+- Puntos utilizados.
+- Estado.
+- Fecha de vencimiento.
+- Compra asociada cuando corresponda.
+
+El historial debe ser claro, paginado y fácil de comprender.
+
+---
+
+## 9. Niveles de fidelización
+
+Desarrollar un sistema de niveles que pueda activarse o desactivarse desde administración.
+
+Inicialmente estará preparado, pero podrá permanecer desactivado durante el lanzamiento piloto.
+
+### Dulzara Sweet
+
+Nivel inicial gratuito.
+
+Beneficios:
+
+- Acumulación de puntos.
+- Participación en referidos.
+- Acceso a promociones para miembros.
+
+### Dulzara Glow
+
+Al alcanzar $200.000 COP en compras elegibles durante los últimos 12 meses.
+
+Beneficios:
+
+- Todos los beneficios del nivel anterior.
+- Acceso anticipado a novedades.
+- Promociones exclusivas.
+- Acceso preferente a colecciones limitadas.
+
+### Dulzara VIP
+
+Al alcanzar $500.000 COP en compras elegibles durante los últimos 12 meses.
+
+Beneficios:
+
+- Todos los beneficios anteriores.
+- Regalos sorpresa en campañas seleccionadas.
+- Asesoría prioritaria.
+- Beneficios exclusivos.
+- Acceso anticipado a promociones especiales.
+
+Mostrar el nivel actual, el progreso y el importe necesario para alcanzar el siguiente nivel.
+
+Los umbrales, condiciones y beneficios deben ser configurables.
+
+Los regalos no deben entregarse automáticamente sin verificar disponibilidad, presupuesto y condiciones de la campaña.
+
+---
+
+## 10. Programa de referidos: Dulzara Besties
+
+Crear un programa de referidos denominado **Dulzara Besties**.
+
+Su finalidad será convertir a las clientas satisfechas en promotoras de la marca.
+
+### 10.1. Código y enlace personal
+
+Cada clienta con una compra válida podrá obtener:
+
+- Código de referido único.
+- Enlace personalizado de invitación.
+- Botón para copiar el código.
+- Botón para compartir mediante WhatsApp.
+- Opción de compartir mediante las funciones nativas del dispositivo.
+
+Ejemplo de código:
+
+`BESTIE-X7K92`
+
+Ejemplo de enlace:
+
+`https://dominio-rewards.com/registro?ref=BESTIE-X7K92`
+
+Utilizar el dominio real una vez configurado.
+
+El sistema debe conservar correctamente la referencia cuando una nueva clienta ingrese mediante el enlace.
+
+### 10.2. Beneficios iniciales
+
+Clienta que recomienda:
+
+- Recibe 100 DulziPoints equivalentes inicialmente a $3.000 COP.
+
+Nueva clienta:
+
+- Recibe $2.000 COP de descuento en su primera compra elegible.
+
+Condiciones iniciales:
+
+- Compra mínima de $40.000 COP antes del descuento de referido, sin incluir domicilio.
+- La nueva clienta no debe haber realizado compras anteriores.
+- La compra debe estar pagada, validada y entregada.
+- El beneficio solo se otorgará una vez por nueva clienta.
+- Máximo inicial de cinco referidos recompensados al mes por referente.
+- No acumular el bono de bienvenida de primera compra con el descuento de referido.
+
+El costo nominal del incentivo bilateral será de $5.000 COP, sin contar los puntos ordinarios que genere la compra.
+
+Todos los valores deben ser configurables desde administración.
+
+### 10.3. Estados de los referidos
+
+- Invitación registrada.
+- Pendiente de primera compra.
+- Compra pendiente de validación.
+- Referido completado.
+- Recompensa acreditada.
+- Referido rechazado.
+- Referido cancelado.
+
+La clienta podrá visualizar el progreso sin acceder a datos personales innecesarios de otras personas.
+
+### 10.4. Prevención de fraude
+
+Implementar:
+
+- Prevención de autorreferidos.
+- Verificación de compras anteriores.
+- Validación de cuentas duplicadas.
+- Prevención de reutilización de pedidos.
+- Validación de identidad cuando existan inconsistencias.
+- Límites de frecuencia.
+- Revisión administrativa de operaciones sospechosas.
+- Bloqueo de recompensas por pedidos cancelados o devueltos.
+- Registro de auditoría.
+
+No bloquear automáticamente a personas legítimas por compartir una dirección IP o domicilio. Utilizar estas señales únicamente para revisión cuando resulte necesario.
+
+No otorgar dinero o puntos simplemente por registrar personas.
+
+Las recompensas deben depender de compras comerciales reales.
+
+---
+
+## 11. Integración con compras mediante WhatsApp
+
+Dulzara actualmente utiliza WhatsApp para asesorar a las clientas, coordinar pedidos y realizar ventas complementarias mediante cross-selling y upselling.
+
+La aplicación debe adaptarse a este modelo comercial.
+
+### Flujo inicial de compra y acreditación
+
+1. La clienta realiza una compra en Dulzara.
+2. Proporciona su identificador de miembro o solicita asociar su cuenta.
+3. La administración registra o importa el pedido.
+4. El sistema verifica que el identificador de venta no haya sido procesado anteriormente.
+5. Calcula los puntos correspondientes.
+6. Registra los puntos como pendientes.
+7. La administración confirma el pago y la entrega.
+8. Los puntos pasan a estar disponibles.
+9. La clienta recibe una notificación dentro de Dulzara Rewards.
+
+### Flujo de canje
+
+1. La clienta selecciona la cantidad de puntos que desea utilizar.
+2. El sistema comprueba su saldo y las condiciones de elegibilidad.
+3. Se genera un código de canje único, temporal y no reutilizable.
+4. Los puntos quedan reservados.
+5. La clienta comparte el código con Dulzara mediante WhatsApp.
+6. La administración valida el pedido y el descuento.
+7. Al confirmar la compra, los puntos se descuentan definitivamente.
+8. Si la operación se cancela o la reserva vence, los puntos se liberan cuando corresponda.
+
+No permitir que un código sea utilizado en varias compras.
+
+No confiar en capturas de pantalla como prueba suficiente del saldo disponible.
+
+Implementar todas las validaciones económicas mediante operaciones seguras del backend.
+
+Preparar una futura integración automática con Dulzara Store o Dulzara Gestión sin que sea indispensable para el lanzamiento inicial.
+
+---
+
+## 12. Marketing de recompra y CRM
+
+Desarrollar un módulo de gestión de relaciones con las clientas.
+
+### 12.1. Segmentación
+
+Clasificar clientas mediante datos reales de su comportamiento:
+
+- Nuevas clientas.
+- Clientas con una sola compra.
+- Clientas recurrentes.
+- Clientas frecuentes.
+- Clientas VIP.
+- Clientas inactivas.
+- Clientas con puntos disponibles.
+- Clientas con puntos próximos a vencer.
+- Clientas que participan en referidos.
+- Clientas con preferencias específicas de productos.
+
+Permitir identificar intereses relacionados con:
+
+- Labios.
+- Cejas.
+- Pestañas.
+- Skincare.
+- Maquillaje facial.
+- Accesorios.
+- Marcas preferidas.
+
+No inventar preferencias. Obtenerlas de compras registradas o información proporcionada voluntariamente.
+
+### 12.2. Automatizaciones comerciales
+
+Preparar un sistema configurable de seguimiento.
+
+**Después de la entrega, entre 1 y 3 días:**
+
+Consultar satisfacción y ofrecer ayuda.
+
+**Entre 10 y 15 días:**
+
+Presentar recomendaciones relacionadas con productos comprados anteriormente.
+
+**Entre 30 y 60 días:**
+
+Sugerir reposiciones, novedades o recordar beneficios disponibles.
+
+**Entre 60 y 90 días:**
+
+Identificar clientas inactivas y preparar campañas de reactivación.
+
+Los plazos deberán ser configurables y adaptables a las categorías de productos.
+
+### 12.3. Campañas y mensajes
+
+Permitir que la administración:
+
+- Cree campañas.
+- Seleccione segmentos.
+- Personalice mensajes.
+- Visualice destinatarias elegibles.
+- Utilice plantillas.
+- Consulte el historial de contactos.
+- Registre respuestas.
+- Identifique conversiones asociadas.
+- Evite mensajes repetitivos.
+
+Inicialmente utilizar mensajes preparados para envío manual mediante WhatsApp Business.
+
+No simular que los mensajes se envían automáticamente si no existe una integración real.
+
+Una futura automatización deberá utilizar una integración oficial autorizada de WhatsApp Business y respetar sus condiciones y costos.
+
+No utilizar mecanismos no oficiales de automatización masiva.
+
+Respetar las autorizaciones de contacto, solicitudes de exclusión y preferencias de las clientas.
+
+---
+
+## 13. Panel administrativo profesional
+
+Crear un panel administrativo completamente separado de la experiencia de la clienta.
+
+Ruta sugerida: `/admin`.
+
+El acceso deberá estar protegido mediante autenticación y roles verificados por el servidor.
+
+### 13.1. Dashboard principal
+
+Mostrar información real sobre:
+
+- Total de clientas registradas.
+- Clientas activas.
+- Nuevas clientas.
+- Clientas recurrentes.
+- Ventas asociadas al programa.
+- Ticket promedio.
+- Total de puntos emitidos.
+- Puntos pendientes.
+- Puntos disponibles.
+- Puntos canjeados.
+- Valor monetario de las recompensas pendientes.
+- Referidos completados.
+- Descuentos otorgados.
+- Recompras.
+- Evolución del programa.
+
+Incluir filtros por:
+
+- Hoy.
+- Últimos 7 días.
+- Últimos 30 días.
+- Últimos 90 días.
+- Periodo personalizado.
+
+Utilizar gráficos y tablas profesionales, evitando saturación visual.
+
+Mostrar estados vacíos cuando todavía no existan datos suficientes.
+
+### 13.2. Gestión de clientas
+
+Permitir:
+
+- Buscar por nombre, correo, teléfono o identificador.
+- Consultar perfil.
+- Consultar historial de compras.
+- Visualizar puntos.
+- Consultar nivel.
+- Consultar referidos.
+- Consultar preferencias.
+- Revisar actividad.
+- Añadir notas administrativas.
+- Gestionar incidencias.
+- Suspender cuentas fraudulentas mediante procedimientos auditables.
+
+### 13.3. Gestión de compras
+
+Permitir:
+
+- Registrar ventas.
+- Importar ventas mediante CSV cuando se habilite.
+- Asociar compras a clientas.
+- Registrar subtotal elegible.
+- Registrar descuentos.
+- Registrar costos variables cuando estén disponibles.
+- Registrar estado de pago.
+- Confirmar entrega.
+- Registrar devoluciones.
+- Cancelar pedidos.
+- Validar compras referidas.
+
+Impedir que una misma venta otorgue puntos más de una vez.
+
+### 13.4. Gestión de puntos
+
+Permitir:
+
+- Aprobar puntos pendientes.
+- Consultar movimientos.
+- Realizar ajustes justificados.
+- Gestionar canjes.
+- Consultar vencimientos.
+- Gestionar reservas.
+- Revertir movimientos fraudulentos o erróneos.
+
+Todo ajuste manual deberá exigir un motivo y registrar quién lo realizó.
+
+### 13.5. Configuración del programa
+
+Permitir modificar:
+
+- Puntos por importe comprado.
+- Equivalencia monetaria.
+- Compra mínima.
+- Descuento máximo.
+- Vigencia.
+- Bono de bienvenida.
+- Recompensa por referido.
+- Descuento de primera compra.
+- Límites mensuales.
+- Niveles.
+- Categorías elegibles.
+- Productos excluidos.
+- Presupuesto promocional.
+- Reglas de acumulación.
+- Activación o desactivación de funcionalidades.
+
+Los cambios económicos deben mostrar una advertencia con su posible impacto antes de guardarse.
+
+No aplicar retroactivamente modificaciones perjudiciales sobre recompensas ya adquiridas.
+
+---
+
+## 14. Módulo financiero y protección de rentabilidad
+
+Este módulo es fundamental.
+
+El objetivo de Dulzara Rewards es generar ventas adicionales rentables, no aumentar ventas a costa de pérdidas financieras.
+
+Crear un apartado denominado **Rentabilidad del programa**.
+
+Mostrar:
+
+- Ventas brutas asociadas al programa.
+- Descuentos concedidos.
+- Ventas netas.
+- Costos variables registrados.
+- Margen de contribución.
+- Valor nominal de puntos emitidos.
+- Valor de puntos pendientes de canje.
+- Valor de puntos canjeados.
+- Costo de adquisición mediante referidos.
+- Presupuesto promocional utilizado.
+- Contribución restante después de incentivos.
+
+Diferenciar los descuentos ya aplicados del valor potencial de las recompensas pendientes para evitar contabilizar dos veces el mismo beneficio.
+
+No mostrar ventas como si fueran ganancias.
+
+No confundir margen de contribución con utilidad neta.
+
+### Simulador financiero
+
+Crear una herramienta interactiva para modificar:
+
+- Valor promedio de compra.
+- Costo del producto.
+- Costos variables.
+- Margen de contribución.
+- Descuento de referido.
+- Recompensa de la referente.
+- Porcentaje de fidelización.
+- Tasa estimada de canje.
+
+Mostrar el resultado estimado antes y después de las recompensas.
+
+Ejemplo ilustrativo:
+
+- Compra: $40.000.
+- Margen de contribución previo: 30%.
+- Contribución inicial: $12.000.
+- Descuento nueva clienta: $2.000.
+- Recompensa referente: $3.000.
+- Recompensa ordinaria estimada: $1.140.
+- Contribución restante conservadora: $5.860.
+
+Estos valores son ilustrativos y no representan necesariamente los márgenes reales de Dulzara.
+
+Permitir establecer límites de rentabilidad y presupuestos promocionales.
+
+Si una promoción compromete los límites establecidos, mostrar advertencias y evitar su activación cuando corresponda.
+
+No retirar puntos legítimamente adquiridos para corregir errores de planificación financiera.
+
+---
+
+## 15. Indicadores comerciales y analítica
+
+Crear una sección especializada en indicadores de crecimiento.
+
+Incluir:
+
+- Tasa de inscripción.
+- Tasa de segunda compra.
+- Tasa de recompra.
+- Frecuencia de compra.
+- Ticket promedio.
+- Clientas activas.
+- Clientas inactivas.
+- Tasa de participación en referidos.
+- Tasa de conversión de referidos.
+- CAC mediante referidos.
+- Tasa de canje.
+- Costo de recompensas sobre ventas.
+- LTV estimado cuando existan datos suficientes.
+- Rentabilidad de ventas referidas.
+- Retención por cohortes.
+- Factor de crecimiento por referidos.
+
+Cada indicador debe contar con una descripción de su significado y metodología de cálculo.
+
+Diferenciar las métricas observadas de las proyecciones o simulaciones.
+
+No atribuir automáticamente todas las ventas de miembros al programa como ventas incrementales.
+
+Preparar mecanismos de comparación antes y después del lanzamiento para evaluar el impacto real del sistema.
+
+---
+
+## 16. Estructura de Cloud Firestore
+
+Diseñar una estructura de datos eficiente, segura y escalable.
+
+Colecciones sugeridas:
+
+| Colección | Finalidad |
+|---|---|
+| users | Perfiles y preferencias |
+| loyaltyAccounts | Saldos y niveles |
+| pointsTransactions | Historial de movimientos |
+| pointsLots | Lotes de puntos y vencimientos |
+| orders | Compras asociadas |
+| referrals | Gestión de referidos |
+| referralCodes | Códigos únicos |
+| redemptions | Canjes y reservas |
+| rewards | Beneficios disponibles |
+| campaigns | Campañas comerciales |
+| notifications | Notificaciones |
+| loyaltyTiers | Niveles |
+| settings | Configuración |
+| consentRecords | Autorizaciones |
+| auditLogs | Auditoría |
+| analyticsDaily | Indicadores diarios consolidados |
+
+Adaptar la estructura si existe una alternativa técnicamente más eficiente.
+
+Utilizar identificadores únicos, relaciones claras, fechas del servidor, estados consistentes e índices adecuados.
+
+Mantener los movimientos económicos como registros auditables e inmutables para usuarios normales.
+
+Guardar un saldo consolidado por cuenta, actualizado de manera transaccional junto con los movimientos.
+
+No recalcular el saldo completo leyendo todo el historial cada vez que una clienta ingresa.
+
+---
+
+## 17. Optimización extrema del consumo de Firebase
+
+La aplicación debe estar diseñada para funcionar eficientemente dentro de las cuotas gratuitas.
+
+Implementar obligatoriamente:
+
+- Paginación mediante cursores.
+- Límites de documentos por consulta.
+- Caché cuando resulte apropiado.
+- Consultas selectivas.
+- Carga diferida de módulos.
+- Índices adecuados.
+- Estadísticas consolidadas.
+- Consultas bajo demanda.
+- Cancelación de listeners al abandonar una pantalla.
+- Prevención de consultas duplicadas.
+- Agrupación de operaciones relacionadas.
+- Actualizaciones incrementales.
+
+Evitar:
+
+- Descargar colecciones completas.
+- Consultar continuamente todos los pedidos.
+- Listeners permanentes innecesarios.
+- Consultas periódicas cada pocos segundos.
+- Recalcular todos los indicadores al abrir el dashboard.
+- Guardar imágenes en Base64 dentro de Firestore.
+- Duplicar el catálogo de la tienda.
+- Escribir datos cada vez que cambia un campo visual.
+
+Utilizar transacciones cuando sea necesario garantizar la consistencia de puntos y canjes.
+
+No confundir una transacción o escritura agrupada con una única operación facturable: cada documento leído o escrito puede consumir cuota.
+
+Si el sistema alcanza sus límites, mostrar mensajes comprensibles, conservar la integridad de los datos y evitar reintentos descontrolados.
+
+Incluir instrucciones para consultar el consumo real desde Firebase Console.
+
+Si se implementa un panel interno de consumo, identificar claramente si muestra datos oficiales o estimaciones.
+
+---
+
+## 18. Seguridad y prevención de manipulaciones
+
+Implementar seguridad desde el inicio.
+
+Requisitos obligatorios:
+
+- Firestore Security Rules restrictivas por defecto.
+- Autenticación segura.
+- Roles administrativos verificados en el servidor.
+- Acceso exclusivo de cada clienta a sus datos autorizados.
+- Validación de todas las operaciones críticas.
+- Prevención de escalamiento de privilegios.
+- Prevención de modificaciones de puntos desde el navegador.
+- Prevención de manipulación de precios y descuentos.
+- Protección contra operaciones duplicadas.
+- Transacciones atómicas.
+- Control de frecuencia de solicitudes.
+- Validación y sanitización de entradas.
+- Auditoría de acciones administrativas.
+- Protección de datos personales.
+
+Las clientas nunca deben poder modificar directamente:
+
+- Su saldo de puntos.
+- Sus recompensas.
+- Su nivel.
+- El importe de sus compras.
+- El estado de entrega.
+- Sus permisos.
+- Los valores económicos del programa.
+
+No permitir que alguien se convierta en administrador simplemente modificando un documento, una variable del navegador o su perfil.
+
+La primera cuenta administrativa deberá configurarse mediante un procedimiento seguro y documentado.
+
+Los secretos del servidor no deben enviarse al frontend.
+
+Preparar Firebase App Check cuando sea compatible con la arquitectura y el entorno seleccionado.
+
+---
+
+## 19. Integración futura entre los dos proyectos Firebase
+
+Preparar un módulo de integración que permita que Dulzara Store comunique a Dulzara Rewards los pedidos confirmados.
+
+La integración deberá utilizar:
+
+- Endpoints autenticados.
+- Identificadores únicos de venta.
+- Validación de origen.
+- Credenciales independientes y seguras.
+- Permisos mínimos necesarios.
+- Protección frente a solicitudes repetidas.
+- Registro de errores.
+- Procesamiento idempotente.
+
+No asumir que utilizar el mismo correo de Google permite compartir automáticamente usuarios o datos entre ambos proyectos.
+
+Firebase Authentication es independiente en cada proyecto.
+
+La vinculación de cuentas deberá realizarse mediante un proceso seguro y verificable.
+
+Si la conexión automática falla, conservar el registro pendiente de sincronización y permitir su revisión administrativa.
+
+No duplicar las recompensas cuando una solicitud sea reenviada.
+
+No trasladar automáticamente información privada entre sistemas sin una finalidad necesaria y autorización cuando corresponda.
+
+Si la infraestructura existente no permite realizar esta integración, implementar un adaptador preparado para recibir los datos y mantener disponible el registro manual.
+
+---
+
+## 20. Notificaciones
+
+Crear un centro de notificaciones interno.
+
+Notificaciones posibles:
+
+- Bienvenida.
+- Compra registrada.
+- Puntos pendientes.
+- Puntos disponibles.
+- Canje exitoso.
+- Puntos próximos a vencer.
+- Nuevo referido.
+- Referido completado.
+- Cambio de nivel.
+- Beneficios disponibles.
+- Promociones autorizadas.
+
+Permitir:
+
+- Marcar como leídas.
+- Consultar historial.
+- Filtrar notificaciones.
+- Gestionar preferencias.
+
+Las notificaciones promocionales deben respetar las preferencias de comunicación de las clientas.
+
+---
+
+## 21. Privacidad, transparencia y condiciones
+
+Preparar secciones editables para:
+
+- Política de privacidad.
+- Política de tratamiento de datos personales.
+- Términos y condiciones del programa.
+- Condiciones de los referidos.
+- Condiciones de acumulación y canje.
+- Vigencia de las recompensas.
+- Solicitudes de consulta, corrección o eliminación de datos.
+- Contacto con Dulzara.
+
+Adaptar la plataforma al contexto colombiano y preparar mecanismos compatibles con las obligaciones aplicables de protección de datos y protección al consumidor.
+
+Los textos jurídicos generados serán borradores sujetos a revisión antes del lanzamiento público.
+
+Mostrar los beneficios, restricciones y vencimientos de forma transparente antes de que la clienta realice operaciones.
+
+---
+
+## 22. Experiencia móvil y rendimiento
+
+Priorizar una experiencia mobile-first.
+
+En dispositivos móviles, utilizar una barra inferior de navegación con:
+
+- Inicio.
+- Recompensas.
+- Besties.
+- Compras.
+- Perfil.
+
+El panel administrativo deberá contar con navegación lateral en escritorio y navegación adaptable en móviles.
+
+Garantizar que la plataforma funcione correctamente en:
+
+- Teléfonos Android.
+- iPhone.
+- Tablets.
+- Computadores.
+
+Optimizar las imágenes, recursos gráficos, tamaño del código y tiempos de carga.
+
+Incluir accesibilidad, navegación mediante teclado, etiquetas comprensibles y contraste adecuado.
+
+La aplicación deberá sentirse moderna y profesional, no como un sitio generado automáticamente sin criterio de diseño.
+
+---
+
+## 23. Pruebas obligatorias
+
+Antes de considerar finalizado el desarrollo, comprobar los siguientes escenarios:
+
+- Registro e inicio de sesión.
+- Registro mediante referido.
+- Compra válida.
+- Cálculo correcto de puntos.
+- Acreditación después de entrega.
+- Prevención de acreditación duplicada.
+- Canje de puntos.
+- Prevención de canje superior al saldo.
+- Dos intentos de canje simultáneos.
+- Liberación de reservas canceladas.
+- Vencimiento de puntos.
+- Devolución total o parcial.
+- Referido válido.
+- Referido fraudulento.
+- Prevención de autorreferidos.
+- Modificación administrativa de configuraciones.
+- Protección del panel administrativo.
+- Intento de modificar puntos desde el frontend.
+- Separación de datos entre clientas.
+- Funcionamiento independiente de los dos proyectos.
+- Manejo de errores de conexión.
+- Comportamiento al alcanzar cuotas.
+- Visualización correcta en dispositivos móviles.
+
+Utilizar datos ficticios únicamente en entornos de prueba claramente identificados.
+
+No incorporar clientas, ventas, estadísticas o testimonios falsos en producción.
+
+---
+
+## 24. Desarrollo por etapas
+
+### Etapa 1: núcleo funcional
+
+Implementar primero:
+
+- Arquitectura Firebase independiente.
+- Autenticación.
+- Página pública.
+- Panel de clienta.
+- Panel administrativo.
+- Registro de compras.
+- Sistema de puntos.
+- Canjes.
+- Referidos.
+- Reglas de seguridad.
+
+### Etapa 2: crecimiento comercial
+
+Implementar posteriormente:
+
+- CRM.
+- Segmentación.
+- Campañas de recompra.
+- Notificaciones.
+- Indicadores comerciales.
+- Simulador de rentabilidad.
+- Presupuesto promocional.
+
+### Etapa 3: consolidación y escalabilidad
+
+Implementar:
+
+- Niveles de fidelización.
+- Integración automática con Dulzara Store.
+- Integración con Dulzara Gestión cuando corresponda.
+- Automatizaciones autorizadas.
+- Analítica avanzada.
+- Optimización adicional.
+
+Utilizar una arquitectura que permita activar o desactivar funcionalidades sin afectar los módulos existentes.
+
+---
+
+## 25. Instrucciones finales obligatorias
+
+Comienza desarrollando el núcleo funcional de Dulzara Rewards.
+
+No te limites a explicar cómo realizarlo.
+
+Construye la aplicación, crea sus componentes y páginas, desarrolla la lógica, prepara la configuración Firebase y establece las medidas de seguridad.
+
+Si necesitas credenciales, permisos o configuraciones que únicamente puede proporcionar el propietario, solicita exactamente los elementos necesarios y proporciona instrucciones claras para obtenerlos de manera segura.
+
+No inventes conexiones con Firebase ni afirmes que una integración funciona si todavía no se ha realizado.
+
+No modifiques la tienda existente sin autorización.
+
+No habilites facturación sin autorización.
+
+Mantén dos proyectos Firebase independientes, cada uno con su propia base de datos elegible para la cuota gratuita estándar.
+
+Prioriza la seguridad, la rentabilidad, la facilidad de uso, el ahorro de recursos y la calidad visual.
+
+El resultado debe ser una plataforma empresarial de fidelización auténticamente funcional que permita a Dulzara aumentar sus ventas recurrentes, captar nuevas clientas, fortalecer su comunidad y crecer de manera sostenible.

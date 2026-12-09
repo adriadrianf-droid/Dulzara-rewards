@@ -1,0 +1,424 @@
+@import "tailwindcss";
+
+@theme {
+  /* Dulzara Official Cosmetics Palette — Silk Porcelain + Velvet Cocoa + Soft Blush & Warm Accents */
+  --color-cream-canvas: #FFFBF8;
+  --color-cream-soft: #FCF4EE;
+  --color-surface-white: #FFFFFF;
+
+  --color-cocoa-ink: #3A1B12;
+  --color-cocoa-deep: #2A120A;
+  --color-cocoa-muted: #765A51;
+  --color-cocoa-subtle: #9E8278;
+  --color-cream-border: #F1E3DC;
+
+  /* Signature Petal Blush (Points & Hero) */
+  --color-petal-soft: #FCE8F1;
+  --color-petal-mid: #F5A3C6;
+  --color-petal-berry: #C8437B;
+  --color-petal-berry-dark: #AE3267;
+
+  /* Warm Blush Peach (Besties & Referrals) */
+  --color-peach-soft: #FFF3EA;
+  --color-peach-border: #F6DACA;
+  --color-peach-accent: #C05D39;
+
+  /* Champagne Honey (Beneficios & Recompensas) */
+  --color-honey-soft: #FDF8E8;
+  --color-honey-border: #EFE0B8;
+  --color-honey-accent: #9E6B18;
+
+  /* Soft Orchid Lilac (Niveles Sweet · Glow · VIP) */
+  --color-lilac-soft: #F6F0FD;
+  --color-lilac-border: #E5D6FA;
+  --color-lilac-accent: #7049A6;
+
+  /* Botanical Sage Mint (Unlocked / Earned Positive States) */
+  --color-mint-soft: #EAF7F0;
+  --color-mint-border: #C4E7D3;
+  --color-mint-accent: #1E754B;
+
+  /* Preserve semantic tokens used by AdminPanel */
+  --color-dulzara-pastel: #FCE8F1;
+  --color-dulzara-light: #FFF3EA;
+  --color-dulzara-intense: #C8437B;
+  --color-dulzara-bg: #FFFBF8;
+  --color-dulzara-deep: #3A1B12;
+  --color-dulzara-muted: #765A51;
+  --color-dulzara-border: #F1E3DC;
+
+  --font-display: "Playfair Display", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-boutique: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+    background-color: var(--color-cream-canvas);
+    color: var(--color-cocoa-ink);
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  h1, h2, h3 {
+    text-wrap: balance;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: lining-nums tabular-nums;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+  font-variant-numeric: lining-nums;
+}
+
+.font-boutique {
+  font-family: var(--font-display);
+}
+
+.font-editorial {
+  font-family: var(--font-display);
+}
+
+.font-body-sans {
+  font-family: var(--font-sans);
+}
+
+/* Signature Dulzara Silk Blush Points Pass Card */
+.dulzara-points-card {
+  background: linear-gradient(145deg, #FDE8F1 0%, #FAD6E7 50%, #FFEBE1 100%);
+  border: 1px solid rgba(244, 187, 212, 0.72);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    0 18px 40px rgba(200, 67, 123, 0.1),
+    0 3px 10px rgba(58, 27, 18, 0.04);
+}
+
+/* Serene Warm Silk White Card */
+.dulzara-card {
+  background-color: #FFFFFF;
+  border: 1px solid #F1E3DC;
+  box-shadow: 0 6px 24px rgba(58, 27, 18, 0.04);
+}
+
+/* Soft Cosmetics Multi-Hue Pastel Surfaces */
+.dulzara-peach-card {
+  background: linear-gradient(155deg, #FFF6EF 0%, #FFEDE1 100%);
+  border: 1px solid rgba(244, 206, 183, 0.7);
+  box-shadow: 0 6px 20px rgba(192, 93, 57, 0.05);
+}
+
+.dulzara-honey-card {
+  background: linear-gradient(155deg, #FEFBF0 0%, #FBF1D4 100%);
+  border: 1px solid rgba(235, 214, 155, 0.7);
+  box-shadow: 0 6px 20px rgba(158, 107, 24, 0.05);
+}
+
+.dulzara-lilac-card {
+  background: linear-gradient(155deg, #F8F3FF 0%, #EFE6FE 100%);
+  border: 1px solid rgba(221, 204, 248, 0.75);
+  box-shadow: 0 6px 20px rgba(112, 73, 166, 0.05);
+}
+
+.dulzara-mint-card {
+  background-color: #ECF8F1;
+  border: 1px solid #C5E8D4;
+}
+
+/* Silky Interactive Card Lift */
+.dulzara-interactive {
+  transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 200ms ease, border-color 200ms ease;
+}
+
+.dulzara-interactive:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 12px 28px rgba(58, 27, 18, 0.07);
+}
+
+.dulzara-interactive:active {
+  transform: scale(0.99);
+}
+
+/* Primary Rose-Berry Button */
+.dulzara-btn-berry {
+  background-color: #C8437B;
+  color: #FFFFFF;
+  box-shadow: 0 6px 18px rgba(200, 67, 123, 0.24);
+  transition: background-color 160ms ease, transform 160ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 160ms ease;
+}
+
+.dulzara-btn-berry:hover:not(:disabled) {
+  background-color: #B3356A;
+  box-shadow: 0 8px 22px rgba(200, 67, 123, 0.3);
+}
+
+.dulzara-btn-berry:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+/* Velvet Espresso Cocoa Primary Button (Harmonizes with Official Logo) */
+.dulzara-btn-cocoa {
+  background-color: #3A1B12;
+  color: #FFFBF8;
+  box-shadow: 0 8px 20px rgba(58, 27, 18, 0.16);
+  transition: background-color 160ms ease, transform 160ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 160ms ease;
+}
+
+.dulzara-btn-cocoa:hover:not(:disabled) {
+  background-color: #50261A;
+  box-shadow: 0 10px 24px rgba(58, 27, 18, 0.22);
+}
+
+.dulzara-btn-cocoa:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+/* Frosted Silk White Button inside Blush/Pastel Cards */
+.dulzara-btn-white {
+  background-color: rgba(255, 255, 255, 0.94);
+  color: #3A1B12;
+  border: 1px solid rgba(58, 27, 18, 0.07);
+  transition: background-color 160ms ease, transform 160ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 160ms ease;
+}
+
+.dulzara-btn-white:hover:not(:disabled) {
+  background-color: #FFFFFF;
+  box-shadow: 0 6px 16px rgba(58, 27, 18, 0.08);
+}
+
+.dulzara-btn-white:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+/* Delicate Warm Outlined Button */
+.dulzara-btn-outline {
+  background-color: #FFFFFF;
+  color: #3A1B12;
+  border: 1px solid #E9D7CE;
+  transition: background-color 160ms ease, border-color 160ms ease, transform 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.dulzara-btn-outline:hover:not(:disabled) {
+  background-color: #FFF6F0;
+  border-color: #DEC1B3;
+}
+
+.dulzara-btn-outline:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+/* Legacy class aliases so AdminPanel or secondary files remain consistent */
+.rose-hero-card {
+  background: linear-gradient(145deg, #FDE8F1 0%, #FAD6E7 50%, #FFEBE1 100%);
+  border: 1px solid rgba(244, 187, 212, 0.72);
+  box-shadow: 0 14px 32px rgba(200, 67, 123, 0.09);
+}
+
+.rose-white-card {
+  background-color: #FFFFFF;
+  border: 1px solid #F1E3DC;
+  box-shadow: 0 6px 24px rgba(58, 27, 18, 0.04);
+}
+
+.rose-blush-strip {
+  background-color: #FFF3EA;
+  border: 1px solid #F6DACA;
+}
+
+.rose-btn-primary {
+  background-color: #C8437B;
+  color: #FFFFFF;
+  transition: background-color 160ms ease, transform 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.rose-btn-primary:hover:not(:disabled) {
+  background-color: #B3356A;
+}
+
+.rose-btn-white {
+  background-color: rgba(255, 255, 255, 0.94);
+  color: #3A1B12;
+  transition: background-color 160ms ease, transform 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.rose-btn-outline {
+  background-color: #FFFFFF;
+  color: #3A1B12;
+  border: 1px solid #E9D7CE;
+  transition: background-color 160ms ease, border-color 160ms ease;
+}
+
+.rose-btn-soft {
+  background-color: #FCE8F1;
+  color: #3A1B12;
+  border: 1px solid #F4C8DC;
+  transition: background-color 160ms ease;
+}
+
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+@keyframes sheet-slide-up {
+  from {
+    transform: translateY(20px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes view-fade-in {
+  from {
+    transform: translateY(6px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes gentle-pop {
+  0% {
+    transform: scale(0.96);
+    opacity: 0.72;
+  }
+  65% {
+    transform: scale(1.015);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes cta-silk-shine {
+  0%, 58% {
+    transform: translateX(-140%) skewX(-22deg);
+    opacity: 0;
+  }
+  68% {
+    opacity: 0.65;
+  }
+  92% {
+    transform: translateX(260%) skewX(-22deg);
+    opacity: 0;
+  }
+  100% {
+    transform: translateX(260%) skewX(-22deg);
+    opacity: 0;
+  }
+}
+
+@keyframes cta-aura-breathe {
+  0%, 100% {
+    box-shadow:
+      0 8px 20px rgba(58, 27, 18, 0.16),
+      0 0 0 0 rgba(200, 67, 123, 0.24);
+  }
+  50% {
+    box-shadow:
+      0 11px 26px rgba(58, 27, 18, 0.22),
+      0 0 0 7px rgba(200, 67, 123, 0);
+  }
+}
+
+@keyframes cta-berry-breathe {
+  0%, 100% {
+    box-shadow:
+      0 6px 18px rgba(200, 67, 123, 0.26),
+      0 0 0 0 rgba(200, 67, 123, 0.3);
+  }
+  50% {
+    box-shadow:
+      0 9px 22px rgba(200, 67, 123, 0.34),
+      0 0 0 6px rgba(200, 67, 123, 0);
+  }
+}
+
+@keyframes arrow-gentle-nudge {
+  0%, 72%, 100% {
+    transform: translateX(0);
+  }
+  84% {
+    transform: translateX(4px);
+  }
+}
+
+/* Important CTA Silk Shimmer + Tactile Lift */
+.dulzara-cta-shine {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.dulzara-cta-shine::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 48%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.34) 50%,
+    transparent 100%
+  );
+  pointer-events: none;
+  animation: cta-silk-shine 4.2s cubic-bezier(0.25, 0.8, 0.25, 1) infinite;
+}
+
+.dulzara-cta-shine:hover:not(:disabled) {
+  transform: translateY(-2px);
+}
+
+.dulzara-cta-shine:active:not(:disabled) {
+  transform: scale(0.965);
+}
+
+.dulzara-cta-hero {
+  animation: cta-aura-breathe 3.2s ease-in-out infinite;
+}
+
+.dulzara-cta-berry-pulse {
+  animation: cta-berry-breathe 3.4s ease-in-out infinite;
+}
+
+.dulzara-cta-arrow {
+  animation: arrow-gentle-nudge 3.2s ease-in-out infinite;
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.group:hover .dulzara-cta-arrow {
+  animation: none;
+  transform: translateX(4px);
+}
+
+.animate-sheet-up {
+  animation: sheet-slide-up 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-view-in {
+  animation: view-fade-in 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-pop {
+  animation: gentle-pop 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

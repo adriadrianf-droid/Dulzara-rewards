@@ -1,0 +1,394 @@
+{
+  "entities": {
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized Dulzara Rewards administrator record used for RBAC verification.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 180 },
+        "role": { "type": "string", "enum": ["super_admin", "admin", "operator"] },
+        "grantedBy": { "type": "string", "maxLength": 180 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "role", "grantedBy", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private member profile and voluntary preferences for Dulzara Rewards.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberCode": { "type": "string", "minLength": 6, "maxLength": 24, "pattern": "^DUL-[A-Z0-9]{6,12}$" },
+        "displayName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "email": { "type": "string", "format": "email", "maxLength": 180 },
+        "whatsapp": { "type": "string", "minLength": 10, "maxLength": 20, "pattern": "^\\+?[0-9]{10,15}$" },
+        "birthDate": { "type": "string", "maxLength": 10 },
+        "referredByCode": { "type": "string", "maxLength": 24 },
+        "marketingOptIn": { "type": "boolean" },
+        "preferences": { "type": "array", "description": "Optional beauty interests (max 10 tags)." },
+        "status": { "type": "string", "enum": ["active", "deletion_requested", "suspended"] },
+        "deletionRequestedAt": { "type": "string", "format": "date-time" },
+        "deletionReason": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "memberCode", "displayName", "email", "whatsapp", "marketingOptIn", "status", "createdAt", "updatedAt"]
+    },
+    "LoyaltyAccount": {
+      "title": "LoyaltyAccount",
+      "description": "Consolidated DulziPoints balance and tier state per member. Client read-only after creation.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "availablePoints": { "type": "integer" },
+        "pendingPoints": { "type": "integer" },
+        "reservedPoints": { "type": "integer" },
+        "lifetimePointsEarned": { "type": "integer" },
+        "lifetimePointsRedeemed": { "type": "integer" },
+        "qualifyingSpend12mCop": { "type": "integer" },
+        "tierId": { "type": "string", "enum": ["sweet", "glow", "vip"] },
+        "referralCode": { "type": "string", "maxLength": 24 },
+        "referralsCompletedCount": { "type": "integer" },
+        "nextExpiringPoints": { "type": "integer" },
+        "nextExpirationDate": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "availablePoints",
+        "pendingPoints",
+        "reservedPoints",
+        "lifetimePointsEarned",
+        "lifetimePointsRedeemed",
+        "qualifyingSpend12mCop",
+        "tierId",
+        "referralsCompletedCount",
+        "updatedAt"
+      ]
+    },
+    "PointsTransaction": {
+      "title": "PointsTransaction",
+      "description": "Immutable auditable ledger entry for DulziPoints movements.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["purchase_earn", "welcome_bonus", "referral_reward", "redemption_reserve", "redemption_confirm", "redemption_release", "expiration", "reversal", "admin_adjustment"] },
+        "status": { "type": "string", "enum": ["pending", "available", "reserved", "redeemed", "expired", "reversed"] },
+        "pointsDelta": { "type": "integer" },
+        "copEquivalent": { "type": "integer" },
+        "orderId": { "type": "string", "maxLength": 128 },
+        "description": { "type": "string", "maxLength": 240 },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "type", "status", "pointsDelta", "copEquivalent", "description", "createdBy", "createdAt"]
+    },
+    "PointsLot": {
+      "title": "PointsLot",
+      "description": "FIFO points lot tracking expiration dates for available points.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "initialPoints": { "type": "integer" },
+        "remainingPoints": { "type": "integer" },
+        "status": { "type": "string", "enum": ["pending", "available", "depleted", "expired", "reversed"] },
+        "orderId": { "type": "string", "maxLength": 128 },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "initialPoints", "remainingPoints", "status", "expiresAt", "createdAt"]
+    },
+    "OrderRecord": {
+      "title": "OrderRecord",
+      "description": "Eligible purchase linked to a Dulzara Rewards member.",
+      "type": "object",
+      "properties": {
+        "externalOrderId": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "eligibleSubtotalCop": { "type": "integer" },
+        "discountCop": { "type": "integer" },
+        "variableCostCop": { "type": "integer" },
+        "paymentStatus": { "type": "string", "enum": ["pending", "paid", "refunded", "cancelled"] },
+        "deliveryStatus": { "type": "string", "enum": ["pending", "delivered", "returned", "cancelled"] },
+        "pointsCalculated": { "type": "integer" },
+        "source": { "type": "string", "enum": ["whatsapp_manual", "store_webhook", "csv_import"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["externalOrderId", "userId", "eligibleSubtotalCop", "discountCop", "paymentStatus", "deliveryStatus", "pointsCalculated", "source", "createdAt", "updatedAt"]
+    },
+    "ReferralRecord": {
+      "title": "ReferralRecord",
+      "description": "Dulzara Besties referral lifecycle record without exposing referred PII.",
+      "type": "object",
+      "properties": {
+        "referrerUserId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "referredUserId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "referralCode": { "type": "string", "maxLength": 24 },
+        "referredDisplayLabel": { "type": "string", "maxLength": 60 },
+        "status": { "type": "string", "enum": ["invited", "pending_first_order", "pending_validation", "completed", "rewarded", "rejected", "cancelled"] },
+        "orderId": { "type": "string", "maxLength": 128 },
+        "rewardPoints": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["referrerUserId", "referredUserId", "referralCode", "referredDisplayLabel", "status", "rewardPoints", "createdAt", "updatedAt"]
+    },
+    "ReferralCode": {
+      "title": "ReferralCode",
+      "description": "Unique referral code mapping owned by an eligible member.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 5, "maxLength": 24, "pattern": "^BESTIE-[A-Z0-9]{4,10}$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "userId", "active", "createdAt"]
+    },
+    "RedemptionRecord": {
+      "title": "RedemptionRecord",
+      "description": "Single-use temporary redemption code for WhatsApp/Store checkout.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "maxLength": 32 },
+        "pointsReserved": { "type": "integer" },
+        "copValue": { "type": "integer" },
+        "status": { "type": "string", "enum": ["reserved", "confirmed", "released", "expired"] },
+        "orderId": { "type": "string", "maxLength": 128 },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "code", "pointsReserved", "copValue", "status", "expiresAt", "createdAt", "updatedAt"]
+    },
+    "RewardItem": {
+      "title": "RewardItem",
+      "description": "Configurable reward benefit displayed in the rewards catalog.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 400 },
+        "pointsRequired": { "type": "integer" },
+        "tierRequired": { "type": "string", "enum": ["sweet", "glow", "vip"] },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "description", "pointsRequired", "tierRequired", "active", "updatedAt"]
+    },
+    "Campaign": {
+      "title": "Campaign",
+      "description": "Admin-managed CRM repurchase campaign.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "segment": { "type": "string", "maxLength": 80 },
+        "channel": { "type": "string", "enum": ["whatsapp_manual", "in_app"] },
+        "status": { "type": "string", "enum": ["draft", "active", "paused", "completed"] },
+        "templateBody": { "type": "string", "maxLength": 1000 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "segment", "channel", "status", "templateBody", "createdBy", "createdAt", "updatedAt"]
+    },
+    "NotificationItem": {
+      "title": "NotificationItem",
+      "description": "In-app notification addressed to a specific member.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["welcome", "order", "points_pending", "points_available", "redemption", "expiring", "referral", "tier", "benefit", "promo"] },
+        "title": { "type": "string", "maxLength": 140 },
+        "body": { "type": "string", "maxLength": 500 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "type", "title", "body", "read", "createdAt"]
+    },
+    "LoyaltyTier": {
+      "title": "LoyaltyTier",
+      "description": "Configurable loyalty tier definition.",
+      "type": "object",
+      "properties": {
+        "tierId": { "type": "string", "enum": ["sweet", "glow", "vip"] },
+        "name": { "type": "string", "maxLength": 60 },
+        "minSpend12mCop": { "type": "integer" },
+        "benefits": { "type": "array" },
+        "active": { "type": "boolean" },
+        "sortOrder": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tierId", "name", "minSpend12mCop", "benefits", "active", "sortOrder", "updatedAt"]
+    },
+    "ProgramSettings": {
+      "title": "ProgramSettings",
+      "description": "Centralized versioned configuration for Dulzara Rewards branding and rules.",
+      "type": "object",
+      "properties": {
+        "version": { "type": "integer" },
+        "brandName": { "type": "string", "maxLength": 80 },
+        "logoUrl": { "type": "string", "maxLength": 500 },
+        "storeUrl": { "type": "string", "maxLength": 240 },
+        "whatsappNumber": { "type": "string", "maxLength": 24 },
+        "copPerPoint": { "type": "integer" },
+        "copValuePerPoint": { "type": "integer" },
+        "welcomeBonusPoints": { "type": "integer" },
+        "minRedeemPoints": { "type": "integer" },
+        "minRedeemOrderCop": { "type": "integer" },
+        "maxRedeemDiscountPercent": { "type": "integer" },
+        "pointsExpirationDays": { "type": "integer" },
+        "referralReferrerPoints": { "type": "integer" },
+        "referralNewCustomerDiscountCop": { "type": "integer" },
+        "referralMinOrderCop": { "type": "integer" },
+        "referralMonthlyCap": { "type": "integer" },
+        "tiersEnabled": { "type": "boolean" },
+        "pointsModuleEnabled": { "type": "boolean" },
+        "referralsModuleEnabled": { "type": "boolean" },
+        "updatedBy": { "type": "string", "maxLength": 180 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "version",
+        "brandName",
+        "storeUrl",
+        "whatsappNumber",
+        "copPerPoint",
+        "copValuePerPoint",
+        "welcomeBonusPoints",
+        "minRedeemPoints",
+        "minRedeemOrderCop",
+        "maxRedeemDiscountPercent",
+        "pointsExpirationDays",
+        "referralReferrerPoints",
+        "referralNewCustomerDiscountCop",
+        "referralMinOrderCop",
+        "referralMonthlyCap",
+        "tiersEnabled",
+        "pointsModuleEnabled",
+        "referralsModuleEnabled",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "ConsentRecord": {
+      "title": "ConsentRecord",
+      "description": "Immutable Colombian Ley 1581 data treatment and marketing authorization log.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "purpose": { "type": "string", "enum": ["program_terms_and_data", "commercial_marketing", "birthday_benefit"] },
+        "granted": { "type": "boolean" },
+        "version": { "type": "string", "maxLength": 32 },
+        "source": { "type": "string", "enum": ["registration", "profile_update"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "purpose", "granted", "version", "source", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable administrative audit trail.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorEmail": { "type": "string", "format": "email", "maxLength": 180 },
+        "action": { "type": "string", "maxLength": 80 },
+        "targetCollection": { "type": "string", "maxLength": 60 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "reason": { "type": "string", "maxLength": 300 },
+        "summary": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "actorEmail", "action", "targetCollection", "targetId", "reason", "summary", "createdAt"]
+    },
+    "AnalyticsDaily": {
+      "title": "AnalyticsDaily",
+      "description": "Pre-aggregated daily KPI metrics to protect Firestore read quotas.",
+      "type": "object",
+      "properties": {
+        "dateKey": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$", "maxLength": 10 },
+        "newMembers": { "type": "integer" },
+        "ordersCount": { "type": "integer" },
+        "grossSalesCop": { "type": "integer" },
+        "discountsCop": { "type": "integer" },
+        "pointsIssued": { "type": "integer" },
+        "pointsRedeemed": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["dateKey", "newMembers", "ordersCount", "grossSalesCop", "discountsCop", "pointsIssued", "pointsRedeemed", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "RBAC admin registry verified server-side and in Firestore rules."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private member profile documents isolated by owner UID or admin."
+    },
+    "/loyaltyAccounts/{userId}": {
+      "schema": { "$ref": "#/entities/LoyaltyAccount" },
+      "description": "Consolidated member DulziPoints balance and tier."
+    },
+    "/pointsTransactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/PointsTransaction" },
+      "description": "Immutable DulziPoints ledger movements."
+    },
+    "/pointsLots/{lotId}": {
+      "schema": { "$ref": "#/entities/PointsLot" },
+      "description": "FIFO DulziPoints expiration lots."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/OrderRecord" },
+      "description": "Eligible member orders validated by Dulzara."
+    },
+    "/referrals/{referralId}": {
+      "schema": { "$ref": "#/entities/ReferralRecord" },
+      "description": "Dulzara Besties referral lifecycle records."
+    },
+    "/referralCodes/{code}": {
+      "schema": { "$ref": "#/entities/ReferralCode" },
+      "description": "Unique referral code directory."
+    },
+    "/redemptions/{redemptionId}": {
+      "schema": { "$ref": "#/entities/RedemptionRecord" },
+      "description": "Temporary single-use WhatsApp redemption reservations."
+    },
+    "/rewards/{rewardId}": {
+      "schema": { "$ref": "#/entities/RewardItem" },
+      "description": "Catalog of rewards redeemable by members."
+    },
+    "/campaigns/{campaignId}": {
+      "schema": { "$ref": "#/entities/Campaign" },
+      "description": "Admin-managed CRM repurchase campaigns."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/NotificationItem" },
+      "description": "Member notification center records."
+    },
+    "/loyaltyTiers/{tierId}": {
+      "schema": { "$ref": "#/entities/LoyaltyTier" },
+      "description": "Loyalty tier definitions (Dulzara Sweet, Glow, VIP)."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/ProgramSettings" },
+      "description": "Centralized versioned configuration for branding and economic rules."
+    },
+    "/consentRecords/{consentId}": {
+      "schema": { "$ref": "#/entities/ConsentRecord" },
+      "description": "Immutable Colombian Ley 1581 consent logs."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable administrative audit logs."
+    },
+    "/analyticsDaily/{dateKey}": {
+      "schema": { "$ref": "#/entities/AnalyticsDaily" },
+      "description": "Daily consolidated KPI records."
+    }
+  }
+}

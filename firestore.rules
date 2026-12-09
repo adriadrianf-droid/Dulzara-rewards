@@ -1,0 +1,640 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Hardened Global Helpers
+    // =========================================================================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isBootstrapAdmin() {
+      return isVerifiedUser()
+        && request.auth.token.email == 'rosalessanjuancristian@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin()
+        || (isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isNonEmptyString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalTimestamp(data, field) {
+      return !(field in data) || data[field] is timestamp;
+    }
+
+    function isValidStringList(val, maxItems) {
+      return val is list
+        && val.size() <= maxItems
+        && (val.size() == 0 || (val[0] is string && val[0].size() <= 60));
+    }
+
+    // =========================================================================
+    // Entity Validation Blueprints (Anti-Update-Gap)
+    // =========================================================================
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'role', 'grantedBy', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'role', 'grantedBy', 'createdAt'])
+        && isValidId(data.uid)
+        && isNonEmptyString(data.email, 5, 180)
+        && data.role in ['super_admin', 'admin', 'operator']
+        && isNonEmptyString(data.grantedBy, 2, 180)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'memberCode', 'displayName', 'email', 'whatsapp', 'marketingOptIn', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'memberCode', 'displayName', 'email', 'whatsapp',
+          'birthDate', 'referredByCode', 'marketingOptIn', 'preferences',
+          'status', 'deletionRequestedAt', 'deletionReason', 'createdAt', 'updatedAt'
+        ])
+        && data.uid == userId
+        && isNonEmptyString(data.memberCode, 6, 24)
+        && data.memberCode.matches('^DUL-[A-Z0-9]{6,12}$')
+        && isNonEmptyString(data.displayName, 2, 100)
+        && isNonEmptyString(data.email, 5, 180)
+        && isNonEmptyString(data.whatsapp, 10, 20)
+        && data.whatsapp.matches('^\\+?[0-9]{10,15}$')
+        && isOptionalString(data, 'birthDate', 10)
+        && isOptionalString(data, 'referredByCode', 24)
+        && data.marketingOptIn is bool
+        && (!('preferences' in data) || isValidStringList(data.preferences, 10))
+        && data.status in ['active', 'deletion_requested', 'suspended']
+        && isOptionalTimestamp(data, 'deletionRequestedAt')
+        && isOptionalString(data, 'deletionReason', 300)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLoyaltyAccount(data, userId) {
+      return data.keys().hasAll([
+          'userId', 'availablePoints', 'pendingPoints', 'reservedPoints',
+          'lifetimePointsEarned', 'lifetimePointsRedeemed', 'qualifyingSpend12mCop',
+          'tierId', 'referralsCompletedCount', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'availablePoints', 'pendingPoints', 'reservedPoints',
+          'lifetimePointsEarned', 'lifetimePointsRedeemed', 'qualifyingSpend12mCop',
+          'tierId', 'referralCode', 'referralsCompletedCount',
+          'nextExpiringPoints', 'nextExpirationDate', 'updatedAt'
+        ])
+        && data.userId == userId
+        && data.availablePoints is int && data.availablePoints >= 0
+        && data.pendingPoints is int && data.pendingPoints >= 0
+        && data.reservedPoints is int && data.reservedPoints >= 0
+        && data.lifetimePointsEarned is int && data.lifetimePointsEarned >= 0
+        && data.lifetimePointsRedeemed is int && data.lifetimePointsRedeemed >= 0
+        && data.qualifyingSpend12mCop is int && data.qualifyingSpend12mCop >= 0
+        && data.tierId in ['sweet', 'glow', 'vip']
+        && isOptionalString(data, 'referralCode', 24)
+        && data.referralsCompletedCount is int && data.referralsCompletedCount >= 0
+        && (!('nextExpiringPoints' in data) || (data.nextExpiringPoints is int && data.nextExpiringPoints >= 0))
+        && isOptionalTimestamp(data, 'nextExpirationDate')
+        && data.updatedAt is timestamp;
+    }
+
+    function isZeroInitialLoyaltyAccount(data) {
+      return data.availablePoints == 0
+        && data.pendingPoints == 0
+        && data.reservedPoints == 0
+        && data.lifetimePointsEarned == 0
+        && data.lifetimePointsRedeemed == 0
+        && data.qualifyingSpend12mCop == 0
+        && data.tierId == 'sweet'
+        && data.referralsCompletedCount == 0
+        && !('referralCode' in data)
+        && !('nextExpiringPoints' in data)
+        && !('nextExpirationDate' in data);
+    }
+
+    function isValidPointsTransaction(data) {
+      return data.keys().hasAll(['userId', 'type', 'status', 'pointsDelta', 'copEquivalent', 'description', 'createdBy', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'type', 'status', 'pointsDelta', 'copEquivalent', 'orderId', 'description', 'expiresAt', 'createdBy', 'createdAt'])
+        && isValidId(data.userId)
+        && data.type in ['purchase_earn', 'welcome_bonus', 'referral_reward', 'redemption_reserve', 'redemption_confirm', 'redemption_release', 'expiration', 'reversal', 'admin_adjustment']
+        && data.status in ['pending', 'available', 'reserved', 'redeemed', 'expired', 'reversed']
+        && data.pointsDelta is int
+        && data.copEquivalent is int
+        && isOptionalString(data, 'orderId', 128)
+        && isNonEmptyString(data.description, 2, 240)
+        && isOptionalTimestamp(data, 'expiresAt')
+        && isNonEmptyString(data.createdBy, 1, 128)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPointsLot(data) {
+      return data.keys().hasAll(['userId', 'initialPoints', 'remainingPoints', 'status', 'expiresAt', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'initialPoints', 'remainingPoints', 'status', 'orderId', 'expiresAt', 'createdAt'])
+        && isValidId(data.userId)
+        && data.initialPoints is int && data.initialPoints >= 0
+        && data.remainingPoints is int && data.remainingPoints >= 0 && data.remainingPoints <= data.initialPoints
+        && data.status in ['pending', 'available', 'depleted', 'expired', 'reversed']
+        && isOptionalString(data, 'orderId', 128)
+        && data.expiresAt is timestamp
+        && data.createdAt is timestamp;
+    }
+
+    function isValidOrderRecord(data) {
+      return data.keys().hasAll(['externalOrderId', 'userId', 'eligibleSubtotalCop', 'discountCop', 'paymentStatus', 'deliveryStatus', 'pointsCalculated', 'source', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['externalOrderId', 'userId', 'eligibleSubtotalCop', 'discountCop', 'variableCostCop', 'paymentStatus', 'deliveryStatus', 'pointsCalculated', 'source', 'createdAt', 'updatedAt'])
+        && isNonEmptyString(data.externalOrderId, 2, 80)
+        && isValidId(data.userId)
+        && data.eligibleSubtotalCop is int && data.eligibleSubtotalCop >= 0
+        && data.discountCop is int && data.discountCop >= 0
+        && (!('variableCostCop' in data) || (data.variableCostCop is int && data.variableCostCop >= 0))
+        && data.paymentStatus in ['pending', 'paid', 'refunded', 'cancelled']
+        && data.deliveryStatus in ['pending', 'delivered', 'returned', 'cancelled']
+        && data.pointsCalculated is int && data.pointsCalculated >= 0
+        && data.source in ['whatsapp_manual', 'store_webhook', 'csv_import']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReferralRecord(data) {
+      return data.keys().hasAll(['referrerUserId', 'referredUserId', 'referralCode', 'referredDisplayLabel', 'status', 'rewardPoints', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['referrerUserId', 'referredUserId', 'referralCode', 'referredDisplayLabel', 'status', 'orderId', 'rewardPoints', 'createdAt', 'updatedAt'])
+        && isValidId(data.referrerUserId)
+        && isValidId(data.referredUserId)
+        && data.referrerUserId != data.referredUserId
+        && isNonEmptyString(data.referralCode, 5, 24)
+        && isNonEmptyString(data.referredDisplayLabel, 1, 60)
+        && data.status in ['invited', 'pending_first_order', 'pending_validation', 'completed', 'rewarded', 'rejected', 'cancelled']
+        && isOptionalString(data, 'orderId', 128)
+        && data.rewardPoints is int && data.rewardPoints >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReferralCode(data, codeId) {
+      return data.keys().hasAll(['code', 'userId', 'active', 'createdAt'])
+        && data.keys().hasOnly(['code', 'userId', 'active', 'createdAt'])
+        && data.code == codeId
+        && isNonEmptyString(data.code, 5, 24)
+        && data.code.matches('^BESTIE-[A-Z0-9]{4,10}$')
+        && isValidId(data.userId)
+        && data.active is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidRedemptionRecord(data) {
+      return data.keys().hasAll(['userId', 'code', 'pointsReserved', 'copValue', 'status', 'expiresAt', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'code', 'pointsReserved', 'copValue', 'status', 'orderId', 'expiresAt', 'createdAt', 'updatedAt'])
+        && isValidId(data.userId)
+        && isNonEmptyString(data.code, 4, 32)
+        && data.pointsReserved is int && data.pointsReserved > 0
+        && data.copValue is int && data.copValue > 0
+        && data.status in ['reserved', 'confirmed', 'released', 'expired']
+        && isOptionalString(data, 'orderId', 128)
+        && data.expiresAt is timestamp
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRewardItem(data) {
+      return data.keys().hasAll(['title', 'description', 'pointsRequired', 'tierRequired', 'active', 'updatedAt'])
+        && data.keys().hasOnly(['title', 'description', 'pointsRequired', 'tierRequired', 'active', 'updatedAt'])
+        && isNonEmptyString(data.title, 2, 120)
+        && isNonEmptyString(data.description, 2, 400)
+        && data.pointsRequired is int && data.pointsRequired >= 0
+        && data.tierRequired in ['sweet', 'glow', 'vip']
+        && data.active is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCampaign(data) {
+      return data.keys().hasAll(['name', 'segment', 'channel', 'status', 'templateBody', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'segment', 'channel', 'status', 'templateBody', 'createdBy', 'createdAt', 'updatedAt'])
+        && isNonEmptyString(data.name, 2, 120)
+        && isNonEmptyString(data.segment, 2, 80)
+        && data.channel in ['whatsapp_manual', 'in_app']
+        && data.status in ['draft', 'active', 'paused', 'completed']
+        && isNonEmptyString(data.templateBody, 2, 1000)
+        && isNonEmptyString(data.createdBy, 1, 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['userId', 'type', 'title', 'body', 'read', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'type', 'title', 'body', 'read', 'createdAt'])
+        && isValidId(data.userId)
+        && data.type in ['welcome', 'order', 'points_pending', 'points_available', 'redemption', 'expiring', 'referral', 'tier', 'benefit', 'promo']
+        && isNonEmptyString(data.title, 2, 140)
+        && isNonEmptyString(data.body, 2, 500)
+        && data.read is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidLoyaltyTier(data, tierId) {
+      return data.keys().hasAll(['tierId', 'name', 'minSpend12mCop', 'benefits', 'active', 'sortOrder', 'updatedAt'])
+        && data.keys().hasOnly(['tierId', 'name', 'minSpend12mCop', 'benefits', 'active', 'sortOrder', 'updatedAt'])
+        && data.tierId == tierId
+        && data.tierId in ['sweet', 'glow', 'vip']
+        && isNonEmptyString(data.name, 2, 60)
+        && data.minSpend12mCop is int && data.minSpend12mCop >= 0
+        && isValidStringList(data.benefits, 10)
+        && data.active is bool
+        && data.sortOrder is int && data.sortOrder >= 0
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProgramSettings(data) {
+      return data.keys().hasAll([
+          'version', 'brandName', 'storeUrl', 'whatsappNumber',
+          'copPerPoint', 'copValuePerPoint', 'welcomeBonusPoints',
+          'minRedeemPoints', 'minRedeemOrderCop', 'maxRedeemDiscountPercent',
+          'pointsExpirationDays', 'referralReferrerPoints', 'referralNewCustomerDiscountCop',
+          'referralMinOrderCop', 'referralMonthlyCap', 'tiersEnabled',
+          'pointsModuleEnabled', 'referralsModuleEnabled', 'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'version', 'brandName', 'logoUrl', 'storeUrl', 'whatsappNumber',
+          'copPerPoint', 'copValuePerPoint', 'welcomeBonusPoints',
+          'minRedeemPoints', 'minRedeemOrderCop', 'maxRedeemDiscountPercent',
+          'pointsExpirationDays', 'referralReferrerPoints', 'referralNewCustomerDiscountCop',
+          'referralMinOrderCop', 'referralMonthlyCap', 'tiersEnabled',
+          'pointsModuleEnabled', 'referralsModuleEnabled', 'updatedBy', 'updatedAt'
+        ])
+        && data.version is int && data.version >= 1
+        && isNonEmptyString(data.brandName, 2, 80)
+        && isOptionalString(data, 'logoUrl', 500)
+        && isNonEmptyString(data.storeUrl, 8, 240)
+        && isNonEmptyString(data.whatsappNumber, 10, 24)
+        && data.copPerPoint is int && data.copPerPoint >= 100
+        && data.copValuePerPoint is int && data.copValuePerPoint >= 1
+        && data.welcomeBonusPoints is int && data.welcomeBonusPoints >= 0
+        && data.minRedeemPoints is int && data.minRedeemPoints >= 1
+        && data.minRedeemOrderCop is int && data.minRedeemOrderCop >= 0
+        && data.maxRedeemDiscountPercent is int && data.maxRedeemDiscountPercent >= 1 && data.maxRedeemDiscountPercent <= 50
+        && data.pointsExpirationDays is int && data.pointsExpirationDays >= 30 && data.pointsExpirationDays <= 730
+        && data.referralReferrerPoints is int && data.referralReferrerPoints >= 0
+        && data.referralNewCustomerDiscountCop is int && data.referralNewCustomerDiscountCop >= 0
+        && data.referralMinOrderCop is int && data.referralMinOrderCop >= 0
+        && data.referralMonthlyCap is int && data.referralMonthlyCap >= 0 && data.referralMonthlyCap <= 100
+        && data.tiersEnabled is bool
+        && data.pointsModuleEnabled is bool
+        && data.referralsModuleEnabled is bool
+        && isNonEmptyString(data.updatedBy, 2, 180)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidConsentRecord(data) {
+      return data.keys().hasAll(['userId', 'purpose', 'granted', 'version', 'source', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'purpose', 'granted', 'version', 'source', 'createdAt'])
+        && isValidId(data.userId)
+        && data.purpose in ['program_terms_and_data', 'commercial_marketing', 'birthday_benefit']
+        && data.granted is bool
+        && isNonEmptyString(data.version, 1, 32)
+        && data.source in ['registration', 'profile_update']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['actorUid', 'actorEmail', 'action', 'targetCollection', 'targetId', 'reason', 'summary', 'createdAt'])
+        && data.keys().hasOnly(['actorUid', 'actorEmail', 'action', 'targetCollection', 'targetId', 'reason', 'summary', 'createdAt'])
+        && isValidId(data.actorUid)
+        && isNonEmptyString(data.actorEmail, 5, 180)
+        && isNonEmptyString(data.action, 2, 80)
+        && isNonEmptyString(data.targetCollection, 2, 60)
+        && isNonEmptyString(data.targetId, 1, 128)
+        && isNonEmptyString(data.reason, 2, 300)
+        && isNonEmptyString(data.summary, 2, 400)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAnalyticsDaily(data, dateKey) {
+      return data.keys().hasAll(['dateKey', 'newMembers', 'ordersCount', 'grossSalesCop', 'discountsCop', 'pointsIssued', 'pointsRedeemed', 'updatedAt'])
+        && data.keys().hasOnly(['dateKey', 'newMembers', 'ordersCount', 'grossSalesCop', 'discountsCop', 'pointsIssued', 'pointsRedeemed', 'updatedAt'])
+        && data.dateKey == dateKey
+        && data.dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.newMembers is int && data.newMembers >= 0
+        && data.ordersCount is int && data.ordersCount >= 0
+        && data.grossSalesCop is int && data.grossSalesCop >= 0
+        && data.discountsCop is int && data.discountsCop >= 0
+        && data.pointsIssued is int && data.pointsIssued >= 0
+        && data.pointsRedeemed is int && data.pointsRedeemed >= 0
+        && data.updatedAt is timestamp;
+    }
+
+    // =========================================================================
+    // Collection Rules (All 17 Collections Covered)
+    // =========================================================================
+
+    // 1. Admins (RBAC Registry)
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) && isValidAdminUser(incoming()) && isAdmin() && incoming().createdAt == request.time;
+      allow update: if isValidId(userId) && isValidAdminUser(incoming()) && isAdmin() && incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // 2. Users (PII Isolated to Owner or Admin)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isSignedIn()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().status == 'active'
+        && incoming().email == request.auth.token.email
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().memberCode == existing().memberCode
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isOwner(userId)
+            && existing().status == 'active'
+            && incoming().email == existing().email
+            && (
+              (
+                incoming().status == 'active'
+                && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'whatsapp', 'birthDate', 'marketingOptIn', 'preferences', 'updatedAt'])
+              )
+              ||
+              (
+                incoming().status == 'deletion_requested'
+                && incoming().deletionRequestedAt == request.time
+                && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'deletionRequestedAt', 'deletionReason', 'updatedAt'])
+              )
+            )
+          )
+        );
+      allow delete: if false;
+    }
+
+    // 3. Loyalty Accounts (Client Read-Only After Zero-Balance Creation)
+    match /loyaltyAccounts/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isSignedIn()
+        && isValidId(userId)
+        && isValidLoyaltyAccount(incoming(), userId)
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isOwner(userId)
+            && isZeroInitialLoyaltyAccount(incoming())
+            && existsAfter(/databases/$(database)/documents/users/$(userId))
+          )
+        );
+      allow update: if isValidId(userId)
+        && isValidLoyaltyAccount(incoming(), userId)
+        && isAdmin()
+        && incoming().userId == existing().userId
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // 4. Points Transactions (Immutable Ledger)
+    match /pointsTransactions/{transactionId} {
+      allow get: if isValidId(transactionId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(transactionId)
+        && isValidPointsTransaction(incoming())
+        && isAdmin()
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // 5. Points Lots (FIFO Expiration Tracking)
+    match /pointsLots/{lotId} {
+      allow get: if isValidId(lotId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(lotId)
+        && isValidPointsLot(incoming())
+        && isAdmin()
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(lotId)
+        && isValidPointsLot(incoming())
+        && isAdmin()
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if false;
+    }
+
+    // 6. Orders (Admin/Server-Validated Purchases Only)
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(orderId)
+        && isValidOrderRecord(incoming())
+        && isAdmin()
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(orderId)
+        && isValidOrderRecord(incoming())
+        && isAdmin()
+        && incoming().userId == existing().userId
+        && incoming().externalOrderId == existing().externalOrderId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // 7. Referrals (Dulzara Besties)
+    match /referrals/{referralId} {
+      allow get: if isValidId(referralId) && (isAdmin() || (isSignedIn() && (existing().referrerUserId == request.auth.uid || existing().referredUserId == request.auth.uid)));
+      allow list: if isAdmin() || (isSignedIn() && (resource.data.referrerUserId == request.auth.uid || resource.data.referredUserId == request.auth.uid));
+      allow create: if isValidId(referralId)
+        && isValidReferralRecord(incoming())
+        && isAdmin()
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(referralId)
+        && isValidReferralRecord(incoming())
+        && isAdmin()
+        && incoming().referrerUserId == existing().referrerUserId
+        && incoming().referredUserId == existing().referredUserId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // 8. Referral Codes
+    match /referralCodes/{codeId} {
+      allow get: if isValidId(codeId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(codeId)
+        && isValidReferralCode(incoming(), codeId)
+        && isAdmin()
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(codeId)
+        && isValidReferralCode(incoming(), codeId)
+        && isAdmin()
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if false;
+    }
+
+    // 9. Redemptions
+    match /redemptions/{redemptionId} {
+      allow get: if isValidId(redemptionId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(redemptionId)
+        && isValidRedemptionRecord(incoming())
+        && isAdmin()
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(redemptionId)
+        && isValidRedemptionRecord(incoming())
+        && isAdmin()
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // 10. Rewards Catalog
+    match /rewards/{rewardId} {
+      allow get: if isValidId(rewardId) && (isAdmin() || existing().active == true);
+      allow list: if isAdmin() || resource.data.active == true;
+      allow create, update: if isValidId(rewardId)
+        && isValidRewardItem(incoming())
+        && isAdmin()
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(rewardId) && isAdmin();
+    }
+
+    // 11. Campaigns (Admin Only)
+    match /campaigns/{campaignId} {
+      allow get: if isValidId(campaignId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(campaignId)
+        && isValidCampaign(incoming())
+        && isAdmin()
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(campaignId)
+        && isValidCampaign(incoming())
+        && isAdmin()
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(campaignId) && isAdmin();
+    }
+
+    // 12. Notifications
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(notificationId)
+        && isValidNotification(incoming())
+        && isAdmin()
+        && incoming().createdAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(notificationId)
+        && isValidNotification(incoming())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin()
+          || (
+            existing().userId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['read'])
+          )
+        );
+      allow delete: if isValidId(notificationId) && isAdmin();
+    }
+
+    // 13. Loyalty Tiers (Public Program Info)
+    match /loyaltyTiers/{tierId} {
+      allow get: if isValidId(tierId);
+      allow list: if resource.data.active == true || isAdmin();
+      allow create, update: if isValidId(tierId)
+        && isValidLoyaltyTier(incoming(), tierId)
+        && isAdmin()
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // 14. Program Settings (Only public_program readable publicly)
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId) && (settingId == 'public_program' || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isValidId(settingId)
+        && isValidProgramSettings(incoming())
+        && isAdmin()
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // 15. Consent Records (Append-Only Legal Trail)
+    match /consentRecords/{consentId} {
+      allow get: if isValidId(consentId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isSignedIn()
+        && isValidId(consentId)
+        && isValidConsentRecord(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // 16. Audit Logs (Immutable Admin Trail)
+    match /auditLogs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(logId)
+        && isValidAuditLog(incoming())
+        && isAdmin()
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // 17. Analytics Daily (Admin Only)
+    match /analyticsDaily/{dateKey} {
+      allow get: if isValidId(dateKey) && isAdmin();
+      allow list: if isAdmin();
+      allow create, update: if isValidId(dateKey)
+        && isValidAnalyticsDaily(incoming(), dateKey)
+        && isAdmin()
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+  }
+}

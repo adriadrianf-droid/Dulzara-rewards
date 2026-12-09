@@ -1,0 +1,6 @@
+{
+  "name": "Dulzara Rewards",
+  "description": "Club oficial de fidelización, DulziPoints y referidos Dulzara Besties para clientas de Dulzara en Barranquilla, Colombia.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
