@@ -3,6 +3,8 @@ export type TierId = 'sweet' | 'glow' | 'vip';
 export type AdminRole = 'super_admin' | 'admin' | 'operator' | 'viewer';
 export type RedemptionReversalPolicy = 'clamp_and_track_debt' | 'clamp_only';
 export type RoundingMode = 'floor' | 'round' | 'ceil';
+export type OperationalMode = 'normal' | 'optimized' | 'high_capacity' | 'emergency';
+export type BestieRewardJobStatus = 'pending' | 'processing' | 'paused' | 'completed' | 'cancelled';
 
 export type CrmSegmentId =
   | 'nueva'
@@ -272,6 +274,44 @@ export interface BestieConnectionRecord {
   updatedAt?: unknown;
 }
 
+export interface BestieRewardJobRecipientItem {
+  connectionId: string;
+  recipientUserId: string;
+  recipientName: string;
+  pointsAwarded: number;
+  copValue: number;
+  monthKey: string;
+  bonusTierLabel?: string;
+  bonusMultiplier?: number;
+}
+
+export interface BestieRewardJobRecord {
+  id: string;
+  orderId: string;
+  externalOrderId: string;
+  buyerUserId: string;
+  buyerDisplayName: string;
+  eligibleSubtotalCop: number;
+  monthKey: string;
+  settingsVersion: number;
+  copValuePerPointSnapshot: number;
+  orderBudgetCopSnapshot: number;
+  proportionalCapApplied: boolean;
+  status: BestieRewardJobStatus;
+  totalRecipients: number;
+  processedCount: number;
+  totalPlannedPoints: number;
+  processedPoints: number;
+  recipients: BestieRewardJobRecipientItem[];
+  processedRecipientIds: string[];
+  failedRecipientIds: string[];
+  lastError?: string;
+  createdByUid: string;
+  createdByEmail: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
 export interface RedemptionRecord {
   id: string;
   userId: string;
@@ -487,7 +527,12 @@ export interface ProgramSettings {
   termsVersion?: string;
   requireTermsReacceptance?: boolean;
 
-  // Emergency & governance controls (enforced in rules & server)
+  // Emergency, capacity & governance controls (enforced in rules & server)
+  operationalMode?: OperationalMode;
+  capacityAlertTrackingPct?: number;
+  capacityAlertWarningPct?: number;
+  capacityAlertRiskPct?: number;
+  capacityAlertCriticalPct?: number;
   maintenanceMode?: boolean;
   pauseRegistrations?: boolean;
   pausePointCredits?: boolean;

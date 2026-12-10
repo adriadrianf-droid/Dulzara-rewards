@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Bell,
@@ -52,6 +52,7 @@ import {
 import { buildWhatsappContactUrl, formatCop, getTierLabelFromSettings } from '../../utils/loyaltyRules';
 import { getActiveConnectionsCount } from '../../utils/bestiesEngine';
 import { toMillis } from '../../utils/operationsEngine';
+import { checkOperationAllowedByEmergencyControls } from '../../utils/securityGuard';
 import { auth, formatFriendlyFirebaseError } from '../../lib/firebase';
 
 export interface CommunicationInitialDraft {
@@ -125,6 +126,12 @@ export function AdminCommunicationsView({
   const [sending, setSending] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [dispatchError, setDispatchError] = useState('');
+  const [emailBatchSize, setEmailBatchSize] = useState<10 | 25 | 50>(25);
+  const [dispatchProgress, setDispatchProgress] = useState<{ done: number; total: number } | null>(
+    null
+  );
+  const [dispatchPausedByAdmin, setDispatchPausedByAdmin] = useState(false);
+  const pauseDispatchRef = useRef(false);
   const [lastResult, setLastResult] = useState<{
     inAppSent: number;
     emailSent: number;
@@ -132,6 +139,8 @@ export function AdminCommunicationsView({
     whatsappLinks: { name: string; phone: string; url: string }[];
     emailErrors: string[];
   } | null>(null);
+
+  const campaignModeCheck = checkOperationAllowedByEmergencyControls(settings, 'campaign');
 
   const starterTemplates = useMemo(
     () => getDefaultCommunicationTemplates(settings),
@@ -328,9 +337,20 @@ export function AdminCommunicationsView({
       return;
     }
 
+    if (isCommercial && !campaignModeCheck.allowed) {
+      setDispatchError(
+        campaignModeCheck.reason ||
+          'Los envíos comerciales están diferidos por el modo operativo actual.'
+      );
+      return;
+    }
+
     setSending(true);
     setDispatchError('');
     setConfirmOpen(false);
+    setDispatchPausedByAdmin(false);
+    pauseDispatchRef.current = false;
+    setDispatchProgress({ done: 0, total: targetRecipients.length });
 
     let inAppSent = 0;
     let emailSent = 0;
@@ -352,14 +372,22 @@ export function AdminCommunicationsView({
         inAppSent = res.deliveredCount;
       }
 
-      // 2. Real external email provider (ONLY if genuinely configured on server)
+      // 2. Real external email provider (ONLY if genuinely configured on server) in controlled batches
       if (selectedChannels.includes('email') && providerStatus?.configured) {
         const token = await auth.currentUser?.getIdToken(true);
         if (!token) throw new Error('Sesión expirada. Recarga e intenta de nuevo.');
 
-        // Batch up to 100 recipients per server request
-        for (let i = 0; i < targetRecipients.length; i += 100) {
-          const batchRecipients = targetRecipients.slice(i, i + 100).map((m) => ({
+        const safeChunk = Math.max(10, Math.min(50, emailBatchSize));
+        for (let i = 0; i < targetRecipients.length; i += safeChunk) {
+          if (pauseDispatchRef.current) {
+            setDispatchPausedByAdmin(true);
+            emailErrors.push(
+              `Envío pausado manualmente tras procesar ${i} de ${targetRecipients.length} destinatarias.`
+            );
+            break;
+          }
+
+          const batchRecipients = targetRecipients.slice(i, i + safeChunk).map((m) => ({
             uid: m.profile.uid,
             email: m.profile.email,
             name: m.profile.displayName,
@@ -385,6 +413,10 @@ export function AdminCommunicationsView({
               emailErrors.push(`${r.email}: ${r.error}`);
             }
           }
+          setDispatchProgress({
+            done: Math.min(targetRecipients.length, i + batchRecipients.length),
+            total: targetRecipients.length,
+          });
         }
       }
 
@@ -458,6 +490,7 @@ export function AdminCommunicationsView({
       setDispatchError(formatFriendlyFirebaseError(err));
     } finally {
       setSending(false);
+      setDispatchProgress(null);
     }
   };
 
@@ -1147,9 +1180,47 @@ export function AdminCommunicationsView({
                 </div>
               </div>
 
+              {/* Operational Mode Guard & Batch Control */}
+              {isCommercial && !campaignModeCheck.allowed && (
+                <div className="rounded-xl bg-[#FFF7E6] border border-[#F3D79B] p-3 text-xs font-semibold text-[#7A4A07]">
+                  {campaignModeCheck.reason} Los avisos operativos (cambios del programa o avisos generales) siguen disponibles.
+                </div>
+              )}
+
+              {selectedChannels.includes('email') && providerStatus?.configured && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#FFF8F4] border border-[#EFE1D8] px-3.5 py-2.5 text-xs">
+                  <span className="text-[#5E423A] font-semibold">
+                    Tamaño de lote por envío (protege cuota de {providerStatus.provider.toUpperCase()}):
+                  </span>
+                  <div className="inline-flex items-center gap-1.5">
+                    {([10, 25, 50] as const).map((size) => (
+                      <button
+                        key={size}
+                        type="button"
+                        disabled={sending}
+                        onClick={() => setEmailBatchSize(size)}
+                        className={`px-2.5 py-1 rounded-lg font-bold cursor-pointer ${
+                          emailBatchSize === size
+                            ? 'bg-[#8C3D4D] text-white'
+                            : 'bg-white border border-[#E6D5CC] text-[#5E423A]'
+                        }`}
+                      >
+                        {size}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {dispatchError && (
                 <div className="rounded-xl bg-[#FFF4F2] border border-[#F5C2C0] p-3 text-xs font-semibold text-[#8C2B32]">
                   {dispatchError}
+                </div>
+              )}
+
+              {dispatchPausedByAdmin && (
+                <div className="rounded-xl bg-[#FFF7E6] border border-[#F3D79B] p-3 text-xs font-semibold text-[#7A4A07]">
+                  Envío pausado de forma segura. Solo se registraron como enviados los correos confirmados antes de la pausa.
                 </div>
               )}
 
@@ -1160,17 +1231,38 @@ export function AdminCommunicationsView({
                   <strong className="text-[#2F1D19]">
                     {selectedChannels.length > 0 ? selectedChannels.join(', ') : 'Ninguno'}
                   </strong>
+                  {sending && dispatchProgress && (
+                    <span className="ml-2 font-bold text-[#8C3D4D] tabular-nums">
+                      · Procesando {dispatchProgress.done}/{dispatchProgress.total}
+                    </span>
+                  )}
                 </p>
 
-                {!confirmOpen ? (
+                {sending ? (
                   <button
                     type="button"
-                    disabled={!canSend || sending || targetRecipients.length === 0 || selectedChannels.length === 0}
+                    onClick={() => {
+                      pauseDispatchRef.current = true;
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#B45309] px-4 py-2 text-xs font-bold text-white hover:bg-[#92400E] cursor-pointer"
+                  >
+                    Pausar envío tras lote actual
+                  </button>
+                ) : !confirmOpen ? (
+                  <button
+                    type="button"
+                    disabled={
+                      !canSend ||
+                      sending ||
+                      targetRecipients.length === 0 ||
+                      selectedChannels.length === 0 ||
+                      (isCommercial && !campaignModeCheck.allowed)
+                    }
                     onClick={() => setConfirmOpen(true)}
                     className="inline-flex items-center gap-2 rounded-xl bg-[#8C3D4D] px-5 py-2.5 text-sm font-bold text-white hover:bg-[#732F3D] disabled:opacity-50 cursor-pointer"
                   >
                     <Send className="w-4 h-4" />
-                    {sending ? 'Procesando...' : 'Revisar y enviar'}
+                    Revisar y enviar
                   </button>
                 ) : (
                   <div className="flex items-center gap-2">

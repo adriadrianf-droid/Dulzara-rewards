@@ -22,6 +22,7 @@ import {
   AnalyticsDailyRecord,
   BestieConnectionRecord,
   BestieProfileRecord,
+  BestieRewardJobRecord,
   LoyaltyAccount,
   OrderBestieRewardBreakdown,
   OrderRecord,
@@ -42,6 +43,17 @@ import {
 } from '../utils/loyaltyRules';
 import { extractOrderBestieRewards } from '../utils/bestiesEngine';
 import {
+  applyChunkCompletionToJob,
+  BESTIE_ATOMIC_INLINE_LIMIT,
+  BESTIE_JOB_CHUNK_SIZE,
+  buildBestieNotificationId,
+  buildBestieRewardJobId,
+  buildBestieRewardJobWritePayload,
+  buildBestieTransactionId,
+  createInitialBestieRewardJob,
+  selectNextBestieJobChunk,
+} from '../utils/bestieJobEngine';
+import {
   computeDirectAdminRedemptionPlan,
   computeOrderReversalPlan,
   computePurchaseCreditPlan,
@@ -58,6 +70,7 @@ import { PaginatedResult } from './firestoreService';
 import { fetchActiveBestieConnectionsForUser } from './bestiesService';
 import { logSecurityEvent } from './adminEnterpriseService';
 import { checkOperationAllowedByEmergencyControls } from '../utils/securityGuard';
+import { recordClientRead, recordClientWrite } from '../utils/resilienceEngine';
 
 function getTodayDateKey(dateStr?: string): string {
   if (dateStr && /^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
@@ -187,6 +200,8 @@ export async function creditPurchaseTransaction(params: {
   bestiePointsAwarded: number;
   bestieRecipientsCount: number;
   bestieRecipientName?: string;
+  bestieJobId?: string;
+  bestiePendingCount?: number;
 }> {
   const emergency = checkOperationAllowedByEmergencyControls(params.settings, 'credit_purchase');
   if (!emergency.allowed) {
@@ -302,7 +317,7 @@ export async function creditPurchaseTransaction(params: {
   });
 
   // Firestore transaction write cap is 500 docs; each Bestie writes 5 docs -> 35 Besties = 175 writes safely inside main TX
-  const TX_BESTIE_LIMIT = 35;
+  const TX_BESTIE_LIMIT = BESTIE_ATOMIC_INLINE_LIMIT;
   const txConnections = uniqueConnections.slice(0, TX_BESTIE_LIMIT);
   const overflowConnections = uniqueConnections.slice(TX_BESTIE_LIMIT);
 
@@ -864,6 +879,28 @@ export async function creditPurchaseTransaction(params: {
         createdAt: now,
       });
 
+      // 11. Persistent Resumable Bestie Reward Job when >35 Besties (never loses overflow if tab closes)
+      let persistedBestieJobId: string | undefined;
+      if (overflowRecipients.length > 0) {
+        const jobSpec = createInitialBestieRewardJob({
+          orderDocId: invoice.docId,
+          externalOrderId: plan.invoiceDisplayId,
+          buyerUserId: params.buyerUserId,
+          buyerDisplayName: buyerProfile.displayName,
+          eligibleSubtotalCop: plan.eligibleSubtotalCop,
+          multiBestiePlan: plan.multiBestieRewards,
+          settings: params.settings,
+          actorUid: params.actorUid,
+          actorEmail: params.actorEmail,
+          alreadyProcessedRecipientIds: inTxRecipients.map((r) => r.recipientUserId!),
+        });
+        persistedBestieJobId = jobSpec.id;
+        tx.set(
+          doc(db, 'bestieRewardJobs', jobSpec.id),
+          buildBestieRewardJobWritePayload(jobSpec, { createdAt: now, updatedAt: now })
+        );
+      }
+
       return {
         plan,
         orderDocId: invoice.docId,
@@ -871,82 +908,39 @@ export async function creditPurchaseTransaction(params: {
         bestiePointsAwarded: totalBestieAwardedPoints,
         bestieRecipientsCount: validBestieRecipients.length,
         bestieRecipientName: validBestieRecipients[0]?.recipientPublicName,
-        overflowRecipients,
-        buyerPublicLabel,
-        expiresAt,
-        freshConnById,
-        freshBestieAccountsByUid,
-        freshBestieProfilesByUid,
+        overflowCount: overflowRecipients.length,
+        bestieJobId: persistedBestieJobId,
       };
     });
 
-    // If buyer had >35 active Besties, commit remaining Besties in deterministic idempotent batches
-    if (txResult.overflowRecipients.length > 0) {
-      const BATCH_SIZE = 35;
-      for (let i = 0; i < txResult.overflowRecipients.length; i += BATCH_SIZE) {
-        const chunk = txResult.overflowRecipients.slice(i, i + BATCH_SIZE);
-        const batch = writeBatch(db);
-        const now = serverTimestamp();
+    recordClientWrite(
+      6 + Math.min(txResult.bestieRecipientsCount, BESTIE_ATOMIC_INLINE_LIMIT) * 5,
+      'creditPurchaseTransaction'
+    );
 
-        for (const rec of chunk) {
-          const recUid = rec.recipientUserId!;
-          const conn = txResult.freshConnById.get(rec.connectionId!)!;
-          const recAccount = txResult.freshBestieAccountsByUid[recUid]!;
-          const recProfile = txResult.freshBestieProfilesByUid[recUid]!;
-          const pts = rec.awardedBestiePoints;
-          const copVal = rec.awardedBestieCopValue;
-          const recipientIsA = conn.memberAId === recUid;
-          const shortUid = recUid.slice(0, 12);
-
-          batch.set(doc(db, 'loyaltyAccounts', recUid), {
-            ...recAccount,
-            availablePoints: recAccount.availablePoints + pts,
-            lifetimePointsEarned: recAccount.lifetimePointsEarned + pts,
-            updatedAt: now,
+    // If a persistent Bestie job was created (>35 Besties), attempt to process chunks resiliently.
+    // Any network failure leaves the job persisted in Firestore so Admin can resume it without duplicating points.
+    let bestiePendingCount = txResult.overflowCount;
+    if (txResult.bestieJobId && txResult.overflowCount > 0) {
+      let safetyLoops = 0;
+      while (bestiePendingCount > 0 && safetyLoops < 10) {
+        safetyLoops += 1;
+        try {
+          const chunkRes = await processBestieRewardJobChunk({
+            jobId: txResult.bestieJobId,
+            chunkSize: BESTIE_JOB_CHUNK_SIZE,
+            actorUid: params.actorUid,
+            actorEmail: params.actorEmail,
+            expirationDays: params.settings.pointsExpirationDays,
           });
-          batch.set(doc(db, 'bestieProfiles', recUid), {
-            ...recProfile,
-            lifetimeBestiePointsEarned: (recProfile.lifetimeBestiePointsEarned ?? 0) + pts,
-            currentMonthKey: rec.monthKey,
-            currentMonthBestiePointsEarned: rec.recipientMonthlyEarnedAfter,
-            updatedAt: now,
-          });
-          const sameConnMonth = conn.currentMonthKey === rec.monthKey;
-          const prevMonthA = sameConnMonth ? conn.currentMonthPointsEarnedByA ?? 0 : 0;
-          const prevMonthB = sameConnMonth ? conn.currentMonthPointsEarnedByB ?? 0 : 0;
-          batch.update(doc(db, 'bestieConnections', conn.id), {
-            totalPointsEarnedByA: conn.totalPointsEarnedByA + (recipientIsA ? pts : 0),
-            totalPointsEarnedByB: conn.totalPointsEarnedByB + (recipientIsA ? 0 : pts),
-            currentMonthKey: rec.monthKey,
-            currentMonthPointsEarnedByA: prevMonthA + (recipientIsA ? pts : 0),
-            currentMonthPointsEarnedByB: prevMonthB + (recipientIsA ? 0 : pts),
-            totalOrdersLinked: (conn.totalOrdersLinked ?? 0) + 1,
-            updatedAt: now,
-          });
-          batch.set(doc(db, 'pointsTransactions', `tx_${invoice.docId}_b_${shortUid}`), {
-            userId: recUid,
-            type: 'bestie_purchase_reward',
-            status: 'available',
-            pointsDelta: pts,
-            copEquivalent: copVal,
-            orderId: txResult.plan.invoiceDisplayId,
-            bestieConnectionId: conn.id,
-            description: `Recompensa Dulzara Besties por una compra de ${txResult.buyerPublicLabel}`,
-            expiresAt: txResult.expiresAt,
-            createdBy: params.actorEmail,
-            createdAt: now,
-          });
-          batch.set(doc(db, 'notifications', `notif_${invoice.docId}_b_${shortUid}`), {
-            userId: recUid,
-            type: 'bestie_reward',
-            title: `¡Recibiste +${pts} ${formatPointsWord(pts)} gracias a ${txResult.buyerPublicLabel}!`,
-            body: `Tu Bestie realizó una compra en Dulzara y sumaste ${pts} ${formatPointsWord(pts)} (${formatCop(copVal, true)}) a tu saldo.`,
-            read: false,
-            createdAt: now,
-          });
+          bestiePendingCount = chunkRes.remainingCount;
+          if (chunkRes.status === 'completed' || chunkRes.status === 'paused' || chunkRes.status === 'cancelled') {
+            break;
+          }
+        } catch {
+          // Safe: job remains persisted in `bestieRewardJobs` and resumable from Admin -> Sistema y rendimiento
+          break;
         }
-
-        await batch.commit();
       }
     }
 
@@ -957,6 +951,7 @@ export async function creditPurchaseTransaction(params: {
       bestiePointsAwarded: txResult.bestiePointsAwarded,
       bestieRecipientsCount: txResult.bestieRecipientsCount,
       bestieRecipientName: txResult.bestieRecipientName,
+      ...(txResult.bestieJobId ? { bestieJobId: txResult.bestieJobId, bestiePendingCount } : {}),
     };
   } catch (error) {
     if (
@@ -1004,8 +999,23 @@ export async function reverseOrderTransaction(params: {
       }
       const account = accountSnap.data() as LoyaltyAccount;
 
-      // Read ALL benefited Bestie accounts & profiles (multi-Besties + legacy single-Bestie)
-      const orderRewards = extractOrderBestieRewards(order).slice(0, 40);
+      // Check if an async Bestie reward job exists for this order so pending recipients are NEVER reversed
+      const jobRef = doc(db, 'bestieRewardJobs', buildBestieRewardJobId(params.orderDocId));
+      const jobSnap = await tx.get(jobRef);
+      const existingJob = jobSnap.exists()
+        ? ({ id: jobSnap.id, ...jobSnap.data() } as BestieRewardJobRecord)
+        : null;
+      const processedSet = existingJob
+        ? new Set(existingJob.processedRecipientIds ?? [])
+        : null;
+
+      // Read ONLY already-credited Bestie accounts & profiles
+      const rawOrderRewards = extractOrderBestieRewards(order);
+      const orderRewards = (
+        processedSet
+          ? rawOrderRewards.filter((rw) => processedSet.has(rw.recipientUserId))
+          : rawOrderRewards
+      ).slice(0, 40);
       const bestieAccountsByUid: Record<string, LoyaltyAccount | null> = {};
       const bestieProfilesByUid: Record<string, BestieProfileRecord | null> = {};
 
@@ -1024,8 +1034,17 @@ export async function reverseOrderTransaction(params: {
         })
       );
 
+      const effectiveOrderForReversal: OrderRecord = processedSet
+        ? {
+            ...order,
+            bestieRewards: (order.bestieRewards ?? []).filter((rw) =>
+              processedSet.has(rw.recipientUserId)
+            ),
+          }
+        : order;
+
       const plan = computeOrderReversalPlan({
-        order,
+        order: effectiveOrderForReversal,
         account,
         partialRefundCop: params.partialRefundCop,
         bestieAccountsByUid,
@@ -1141,6 +1160,15 @@ export async function reverseOrderTransaction(params: {
           body: `Se ajustaron ${bRev.bestiePointsToDeduct} ${formatPointsWord(bRev.bestiePointsToDeduct)} Dulzara Besties debido a una devolución o cancelación.`,
           read: false,
           createdAt: now,
+        });
+      }
+
+      // Cancel any remaining pending recipients on the Bestie reward job atomically
+      if (existingJob && existingJob.status !== 'cancelled') {
+        tx.update(jobRef, {
+          status: 'cancelled',
+          lastError: `Cancelado automáticamente por ${params.mode === 'return' ? 'devolución' : 'cancelación'} de factura (${cleanReason})`.slice(0, 300),
+          updatedAt: now,
         });
       }
 
@@ -2030,10 +2058,12 @@ export async function fetchRedemptionByCode(code: string): Promise<{
 }
 
 export async function fetchAdminMembersWithAccountsPage(
-  pageSize = 30,
-  cursor?: QueryDocumentSnapshot<DocumentData> | null
+  pageSize = 20,
+  cursor?: QueryDocumentSnapshot<DocumentData> | null,
+  options?: { includeBestieProfiles?: boolean }
 ): Promise<PaginatedResult<AdminMemberBundle>> {
   const path = 'users';
+  const includeBestieProfiles = options?.includeBestieProfiles === true;
   try {
     const constraints = [
       orderBy('createdAt', 'desc'),
@@ -2042,25 +2072,29 @@ export async function fetchAdminMembersWithAccountsPage(
       limit(pageSize + 1),
     ];
     const snap = await getDocs(query(collection(db, path), ...constraints));
+    recordClientRead(Math.max(1, snap.docs.length), 'admin.members.page');
     const hasMore = snap.docs.length > pageSize;
     const docs = hasMore ? snap.docs.slice(0, pageSize) : snap.docs;
 
-    const [accounts, bestieProfiles] = await Promise.all([
-      Promise.all(
-        docs.map(async (d) => {
-          const accSnap = await getDoc(doc(db, 'loyaltyAccounts', d.id)).catch(() => null);
-          return accSnap?.exists()
-            ? (accSnap.data() as LoyaltyAccount)
-            : buildDefaultLoyaltyAccount(d.id);
-        })
-      ),
-      Promise.all(
-        docs.map(async (d) => {
-          const bpSnap = await getDoc(doc(db, 'bestieProfiles', d.id)).catch(() => null);
-          return bpSnap?.exists() ? (bpSnap.data() as BestieProfileRecord) : null;
-        })
-      ),
-    ]);
+    const accounts = await Promise.all(
+      docs.map(async (d) => {
+        const accSnap = await getDoc(doc(db, 'loyaltyAccounts', d.id)).catch(() => null);
+        recordClientRead(1, 'admin.members.account');
+        return accSnap?.exists()
+          ? (accSnap.data() as LoyaltyAccount)
+          : buildDefaultLoyaltyAccount(d.id);
+      })
+    );
+
+    const bestieProfiles = includeBestieProfiles
+      ? await Promise.all(
+          docs.map(async (d) => {
+            const bpSnap = await getDoc(doc(db, 'bestieProfiles', d.id)).catch(() => null);
+            recordClientRead(1, 'admin.members.bestieProfile');
+            return bpSnap?.exists() ? (bpSnap.data() as BestieProfileRecord) : null;
+          })
+        )
+      : docs.map(() => null);
 
     return {
       items: docs.map((d, idx) => ({
@@ -2074,6 +2108,273 @@ export async function fetchAdminMembersWithAccountsPage(
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
   }
+}
+
+// ============================================================================
+// 8B. Invoice Idempotency Check & Persistent Bestie Reward Jobs Queue
+// ============================================================================
+
+export async function checkOrderIdempotencyByInvoice(rawInvoiceNumber: string): Promise<{
+  valid: boolean;
+  exists: boolean;
+  docId?: string;
+  displayInvoiceId?: string;
+  order?: OrderRecord;
+}> {
+  const normalized = normalizeInvoiceKey(rawInvoiceNumber);
+  if (!normalized.valid) {
+    return { valid: false, exists: false };
+  }
+  try {
+    const snap = await getDoc(doc(db, 'orders', normalized.docId));
+    recordClientRead(1, 'admin.checkOrderIdempotency');
+    if (!snap.exists()) {
+      return {
+        valid: true,
+        exists: false,
+        docId: normalized.docId,
+        displayInvoiceId: normalized.displayInvoiceId,
+      };
+    }
+    return {
+      valid: true,
+      exists: true,
+      docId: normalized.docId,
+      displayInvoiceId: normalized.displayInvoiceId,
+      order: { id: snap.id, ...snap.data() } as OrderRecord,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `orders/${normalized.docId}`);
+  }
+}
+
+export async function fetchBestieRewardJobsPage(
+  pageSize = 20,
+  cursor?: QueryDocumentSnapshot<DocumentData> | null
+): Promise<PaginatedResult<BestieRewardJobRecord>> {
+  const path = 'bestieRewardJobs';
+  try {
+    const constraints = [
+      orderBy('createdAt', 'desc'),
+      orderBy(documentId(), 'desc'),
+      ...(cursor ? [startAfter(cursor)] : []),
+      limit(pageSize + 1),
+    ];
+    const snap = await getDocs(query(collection(db, path), ...constraints));
+    recordClientRead(Math.max(1, snap.docs.length), 'admin.bestieJobs.page');
+    const hasMore = snap.docs.length > pageSize;
+    const docs = hasMore ? snap.docs.slice(0, pageSize) : snap.docs;
+    return {
+      items: docs.map((d) => ({ id: d.id, ...d.data() }) as BestieRewardJobRecord),
+      lastCursor: docs.length > 0 ? docs[docs.length - 1] : null,
+      hasMore,
+    };
+  } catch {
+    return { items: [], lastCursor: null, hasMore: false };
+  }
+}
+
+/**
+ * Processes the next resumable chunk of a persistent BestieRewardJob strictly idempotently.
+ * Each recipient is verified via deterministic `pointsTransactions` ID so retries NEVER double-credit.
+ */
+export async function processBestieRewardJobChunk(params: {
+  jobId: string;
+  chunkSize?: number;
+  actorUid: string;
+  actorEmail: string;
+  expirationDays?: number;
+}): Promise<{
+  processedInChunk: number;
+  remainingCount: number;
+  status: BestieRewardJobRecord['status'];
+}> {
+  const jobRef = doc(db, 'bestieRewardJobs', params.jobId);
+  const jobSnap = await getDoc(jobRef);
+  recordClientRead(1, 'admin.bestieJobs.get');
+  if (!jobSnap.exists()) {
+    throw new Error('No se encontró el lote de recompensas Besties solicitado.');
+  }
+
+  const job = { id: jobSnap.id, ...jobSnap.data() } as BestieRewardJobRecord;
+  if (job.status === 'completed' || job.status === 'cancelled') {
+    return {
+      processedInChunk: 0,
+      remainingCount: Math.max(0, job.totalRecipients - job.processedCount),
+      status: job.status,
+    };
+  }
+
+  const chunk = selectNextBestieJobChunk(job, params.chunkSize ?? BESTIE_JOB_CHUNK_SIZE);
+  if (chunk.length === 0) {
+    await runTransaction(db, async (tx) => {
+      tx.update(jobRef, { status: 'completed', updatedAt: serverTimestamp() });
+    });
+    return { processedInChunk: 0, remainingCount: 0, status: 'completed' };
+  }
+
+  const nowMs = Date.now();
+  const expiresAt = Timestamp.fromMillis(
+    nowMs + Math.max(30, params.expirationDays ?? 365) * 24 * 60 * 60 * 1000
+  );
+  const buyerLabel = job.buyerDisplayName.split(' ')[0] || 'tu Bestie';
+
+  const newlyProcessed: typeof chunk = [];
+  const failedIds: string[] = [];
+  let lastError: string | undefined;
+
+  for (const item of chunk) {
+    const txDocId = buildBestieTransactionId(job.orderId, item.recipientUserId);
+    const notifDocId = buildBestieNotificationId(job.orderId, item.recipientUserId);
+    try {
+      await runTransaction(db, async (tx) => {
+        const txRef = doc(db, 'pointsTransactions', txDocId);
+        const accRef = doc(db, 'loyaltyAccounts', item.recipientUserId);
+        const bpRef = doc(db, 'bestieProfiles', item.recipientUserId);
+        const connRef = doc(db, 'bestieConnections', item.connectionId);
+
+        const [existingTxSnap, accSnap, bpSnap, connSnap] = await Promise.all([
+          tx.get(txRef),
+          tx.get(accRef),
+          tx.get(bpRef),
+          tx.get(connRef),
+        ]);
+        recordClientRead(4, 'admin.bestieJobs.chunkItem');
+
+        // Strict idempotency guard: already credited earlier -> skip writes cleanly
+        if (existingTxSnap.exists()) {
+          return;
+        }
+        if (!accSnap.exists() || !bpSnap.exists() || !connSnap.exists()) {
+          throw new Error('Cuenta o conexión Bestie no encontrada al procesar el lote.');
+        }
+
+        const recAccount = accSnap.data() as LoyaltyAccount;
+        const recProfile = bpSnap.data() as BestieProfileRecord;
+        const conn = connSnap.data() as BestieConnectionRecord;
+        const pts = Math.max(0, Math.trunc(item.pointsAwarded));
+        const copVal = Math.max(0, Math.trunc(item.copValue));
+        const recipientIsA = conn.memberAId === item.recipientUserId;
+        const now = serverTimestamp();
+
+        tx.set(accRef, {
+          ...recAccount,
+          availablePoints: recAccount.availablePoints + pts,
+          lifetimePointsEarned: recAccount.lifetimePointsEarned + pts,
+          updatedAt: now,
+        });
+
+        const sameProfileMonth = recProfile.currentMonthKey === item.monthKey;
+        tx.set(bpRef, {
+          ...recProfile,
+          lifetimeBestiePointsEarned: (recProfile.lifetimeBestiePointsEarned ?? 0) + pts,
+          currentMonthKey: item.monthKey,
+          currentMonthBestiePointsEarned:
+            (sameProfileMonth ? recProfile.currentMonthBestiePointsEarned ?? 0 : 0) + pts,
+          updatedAt: now,
+        });
+
+        const sameConnMonth = conn.currentMonthKey === item.monthKey;
+        const prevMonthA = sameConnMonth ? conn.currentMonthPointsEarnedByA ?? 0 : 0;
+        const prevMonthB = sameConnMonth ? conn.currentMonthPointsEarnedByB ?? 0 : 0;
+        tx.update(connRef, {
+          totalPointsEarnedByA: conn.totalPointsEarnedByA + (recipientIsA ? pts : 0),
+          totalPointsEarnedByB: conn.totalPointsEarnedByB + (recipientIsA ? 0 : pts),
+          currentMonthKey: item.monthKey,
+          currentMonthPointsEarnedByA: prevMonthA + (recipientIsA ? pts : 0),
+          currentMonthPointsEarnedByB: prevMonthB + (recipientIsA ? 0 : pts),
+          totalOrdersLinked: (conn.totalOrdersLinked ?? 0) + 1,
+          updatedAt: now,
+        });
+
+        tx.set(txRef, {
+          userId: item.recipientUserId,
+          type: 'bestie_purchase_reward',
+          status: 'available',
+          pointsDelta: pts,
+          copEquivalent: copVal,
+          orderId: job.externalOrderId,
+          bestieConnectionId: item.connectionId,
+          description: `Recompensa Dulzara Besties por una compra de ${buyerLabel}`,
+          expiresAt,
+          createdBy: params.actorEmail,
+          createdAt: now,
+        });
+
+        tx.set(doc(db, 'notifications', notifDocId), {
+          userId: item.recipientUserId,
+          type: 'bestie_reward',
+          title: `¡Recibiste +${pts} ${formatPointsWord(pts)} gracias a ${buyerLabel}!`,
+          body: `Tu Bestie realizó una compra en Dulzara y sumaste ${pts} ${formatPointsWord(pts)} (${formatCop(copVal, true)}) a tu saldo.`,
+          read: false,
+          createdAt: now,
+        });
+      });
+
+      recordClientWrite(5, 'admin.bestieJobs.chunkItem');
+      newlyProcessed.push(item);
+    } catch (err) {
+      failedIds.push(item.recipientUserId);
+      lastError = err instanceof Error ? err.message : 'Error procesando destinataria Bestie';
+    }
+  }
+
+  const nextState = applyChunkCompletionToJob(job, newlyProcessed, failedIds, lastError);
+  await runTransaction(db, async (tx) => {
+    const freshSnap = await tx.get(jobRef);
+    if (!freshSnap.exists()) return;
+    tx.update(jobRef, {
+      status: nextState.status,
+      processedRecipientIds: nextState.processedRecipientIds,
+      failedRecipientIds: nextState.failedRecipientIds,
+      processedCount: nextState.processedCount,
+      processedPoints: nextState.processedPoints,
+      ...(nextState.lastError ? { lastError: nextState.lastError } : {}),
+      updatedAt: serverTimestamp(),
+    });
+  });
+  recordClientWrite(1, 'admin.bestieJobs.updateStatus');
+
+  return {
+    processedInChunk: newlyProcessed.length,
+    remainingCount: nextState.remainingCount,
+    status: nextState.status,
+  };
+}
+
+export async function updateBestieRewardJobStatus(params: {
+  jobId: string;
+  status: 'paused' | 'cancelled';
+  reason: string;
+  actorUid: string;
+  actorEmail: string;
+}): Promise<void> {
+  const jobRef = doc(db, 'bestieRewardJobs', params.jobId);
+  const now = serverTimestamp();
+  const nowMs = Date.now();
+  const cleanReason = params.reason.trim().slice(0, 240) || 'Cambio manual de estado';
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(jobRef);
+    if (!snap.exists()) {
+      throw new Error('No se encontró el lote de recompensas Besties.');
+    }
+    tx.update(jobRef, {
+      status: params.status,
+      lastError: cleanReason,
+      updatedAt: now,
+    });
+    tx.set(doc(db, 'auditLogs', `audit_bjob_${params.jobId.slice(0, 20)}_${nowMs}`), {
+      actorUid: params.actorUid,
+      actorEmail: params.actorEmail,
+      action: `bestie_job_${params.status}`,
+      targetCollection: 'bestieRewardJobs',
+      targetId: params.jobId,
+      reason: cleanReason,
+      summary: `Lote Besties ${params.jobId} marcado como ${params.status}.`,
+      createdAt: now,
+    });
+  });
+  recordClientWrite(2, 'admin.bestieJobs.manualStatus');
 }
 
 export async function fetchAdminOrdersPage(

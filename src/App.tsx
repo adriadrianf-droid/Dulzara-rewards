@@ -1,18 +1,32 @@
 import { lazy, Suspense } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { ServiceStatusBanner } from './components/ServiceStatusBanner';
 import { AuthProvider } from './context/AuthContext';
 import { LandingPage } from './pages/LandingPage';
-import {
-  AuthActionPage,
-  CompleteProfilePage,
-  LoginPage,
-  RecoverPasswordPage,
-  RegisterPage,
-} from './pages/AuthPages';
-import { PrivacyPage, TermsPage } from './pages/LegalPages';
 
-// Lazy-load private member and admin bundles to keep public landing page fast
+// Lazy-load secondary routes to keep initial landing page JS bundle lightweight
+const LoginPage = lazy(() =>
+  import('./pages/AuthPages').then((m) => ({ default: m.LoginPage }))
+);
+const RegisterPage = lazy(() =>
+  import('./pages/AuthPages').then((m) => ({ default: m.RegisterPage }))
+);
+const CompleteProfilePage = lazy(() =>
+  import('./pages/AuthPages').then((m) => ({ default: m.CompleteProfilePage }))
+);
+const RecoverPasswordPage = lazy(() =>
+  import('./pages/AuthPages').then((m) => ({ default: m.RecoverPasswordPage }))
+);
+const AuthActionPage = lazy(() =>
+  import('./pages/AuthPages').then((m) => ({ default: m.AuthActionPage }))
+);
+const TermsPage = lazy(() =>
+  import('./pages/LegalPages').then((m) => ({ default: m.TermsPage }))
+);
+const PrivacyPage = lazy(() =>
+  import('./pages/LegalPages').then((m) => ({ default: m.PrivacyPage }))
+);
 const MemberDashboard = lazy(() =>
   import('./pages/MemberDashboard').then((m) => ({ default: m.MemberDashboard }))
 );
@@ -42,6 +56,7 @@ export default function App() {
     <ErrorBoundary>
       <AuthProvider>
         <BrowserRouter>
+          <ServiceStatusBanner />
           <Suspense fallback={<PageLoader />}>
             <Routes>
               <Route path="/" element={<LandingPage />} />

@@ -390,6 +390,11 @@
         "bestiesCompatibleWithPromos": { "type": "boolean" },
         "bestiesMonthlyBudgetCop": { "type": "integer" },
         "bestiesEligibilityNote": { "type": "string", "maxLength": 240 },
+        "operationalMode": { "type": "string", "enum": ["normal", "optimized", "high_capacity", "emergency"] },
+        "capacityAlertTrackingPct": { "type": "integer" },
+        "capacityAlertWarningPct": { "type": "integer" },
+        "capacityAlertRiskPct": { "type": "integer" },
+        "capacityAlertCriticalPct": { "type": "integer" },
         "maintenanceMode": { "type": "boolean" },
         "pauseRegistrations": { "type": "boolean" },
         "pausePointCredits": { "type": "boolean" },
@@ -398,7 +403,7 @@
         "pauseReferrals": { "type": "boolean" },
         "pauseCampaigns": { "type": "boolean" },
         "highAdjustmentThresholdPoints": { "type": "integer" },
-        "redemptionReversalPolicy": { "type": "string", "enum": ["clamp_and_track_debt", "block_if_insufficient"] },
+        "redemptionReversalPolicy": { "type": "string", "enum": ["clamp_and_track_debt", "clamp_only"] },
         "updatedBy": { "type": "string", "maxLength": 180 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -577,6 +582,37 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["category", "channels", "subject", "bodyPreview", "audienceSummary", "targetCount", "inAppSentCount", "emailSentCount", "emailFailedCount", "whatsappPreparedCount", "status", "actorUid", "actorEmail", "createdAt"]
+    },
+    "BestieRewardJob": {
+      "title": "BestieRewardJob",
+      "description": "Persistent resumable batch job for high-volume Multi-Besties order rewards (>35 recipients).",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string", "maxLength": 128 },
+        "externalOrderId": { "type": "string", "maxLength": 80 },
+        "buyerUserId": { "type": "string", "maxLength": 128 },
+        "buyerDisplayName": { "type": "string", "maxLength": 100 },
+        "eligibleSubtotalCop": { "type": "integer" },
+        "monthKey": { "type": "string", "maxLength": 10 },
+        "settingsVersion": { "type": "integer" },
+        "copValuePerPointSnapshot": { "type": "integer" },
+        "orderBudgetCopSnapshot": { "type": "integer" },
+        "proportionalCapApplied": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["pending", "processing", "paused", "completed", "cancelled"] },
+        "totalRecipients": { "type": "integer" },
+        "processedCount": { "type": "integer" },
+        "totalPlannedPoints": { "type": "integer" },
+        "processedPoints": { "type": "integer" },
+        "recipients": { "type": "array" },
+        "processedRecipientIds": { "type": "array" },
+        "failedRecipientIds": { "type": "array" },
+        "lastError": { "type": "string", "maxLength": 300 },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdByEmail": { "type": "string", "maxLength": 180 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderId", "externalOrderId", "buyerUserId", "buyerDisplayName", "eligibleSubtotalCop", "monthKey", "settingsVersion", "copValuePerPointSnapshot", "orderBudgetCopSnapshot", "proportionalCapApplied", "status", "totalRecipients", "processedCount", "totalPlannedPoints", "processedPoints", "recipients", "processedRecipientIds", "failedRecipientIds", "createdByUid", "createdByEmail", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -687,6 +723,10 @@
     "/communicationLogs/{logId}": {
       "schema": { "$ref": "#/entities/CommunicationLog" },
       "description": "Immutable delivery audit logs for in-app, email, and WhatsApp communications."
+    },
+    "/bestieRewardJobs/{jobId}": {
+      "schema": { "$ref": "#/entities/BestieRewardJob" },
+      "description": "Persistent resumable Multi-Besties reward processing jobs for high-fanout purchases."
     }
   }
 }

@@ -922,6 +922,23 @@ const SETTINGS_FIELD_METADATA: {
   { key: 'publicAnnouncementText', label: 'Texto de aviso público', category: 'Apariencia y textos' },
   { key: 'termsVersion', label: 'Versión de términos', category: 'Configuración general' },
   { key: 'requireTermsReacceptance', label: 'Exigir nueva aceptación de términos', category: 'Configuración general', format: (v) => (v ? 'Sí' : 'No') },
+  {
+    key: 'operationalMode',
+    label: 'Modo operativo de capacidad',
+    category: 'Sistema y rendimiento',
+    format: (v) =>
+      v === 'optimized'
+        ? 'Optimizado'
+        : v === 'high_capacity'
+          ? 'Capacidad elevada'
+          : v === 'emergency'
+            ? 'Emergencia'
+            : 'Normal',
+  },
+  { key: 'capacityAlertTrackingPct', label: 'Umbral de seguimiento (%)', category: 'Sistema y rendimiento', format: (v) => `${v}%` },
+  { key: 'capacityAlertWarningPct', label: 'Umbral de advertencia (%)', category: 'Sistema y rendimiento', format: (v) => `${v}%` },
+  { key: 'capacityAlertRiskPct', label: 'Umbral de riesgo (%)', category: 'Sistema y rendimiento', format: (v) => `${v}%` },
+  { key: 'capacityAlertCriticalPct', label: 'Umbral crítico (%)', category: 'Sistema y rendimiento', format: (v) => `${v}%` },
 ];
 
 export function computeSettingsDiff(

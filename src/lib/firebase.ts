@@ -10,6 +10,12 @@ import {
 } from 'firebase/firestore';
 import bundledFirebaseConfig from '../../firebase-applet-config.json';
 import { resolveClientFirebaseConfig } from '../utils/firebaseConfigResolver';
+import {
+  classifyServiceError,
+  firestoreQuotaBreaker,
+  recordClientError,
+  recordClientRead,
+} from '../utils/resilienceEngine';
 
 /**
  * Supports connecting an independent Firebase Standard project via VITE_FIREBASE_*
@@ -117,6 +123,9 @@ export function handleFirestoreError(
   operationType: OperationType,
   path: string | null
 ): never {
+  const classified = firestoreQuotaBreaker.recordFailure(error);
+  recordClientError(classified.category, `${operationType}:${path || 'firestore'}`);
+
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
@@ -139,17 +148,27 @@ export function handleFirestoreError(
 }
 
 export function isQuotaExceededError(error: unknown): boolean {
-  const msg = error instanceof Error ? error.message : String(error);
-  return (
-    msg.includes('resource-exhausted') ||
-    msg.toLowerCase().includes('quota exceeded')
-  );
+  return classifyServiceError(error).category === 'quota_exhausted';
 }
 
 export function formatFriendlyFirebaseError(error: unknown): string {
   const msg = error instanceof Error ? error.message : String(error);
-  if (isQuotaExceededError(error)) {
-    return 'Se alcanzó temporalmente el límite diario de operaciones de la base de datos. Tus datos están seguros; por favor intenta más tarde.';
+  const classified = classifyServiceError(error);
+
+  if (classified.category === 'quota_exhausted') {
+    return classified.userFriendlyMessage;
+  }
+  if (classified.category === 'offline') {
+    return classified.userFriendlyMessage;
+  }
+  if (classified.category === 'timeout') {
+    return classified.userFriendlyMessage;
+  }
+  if (classified.category === 'service_unavailable') {
+    return classified.userFriendlyMessage;
+  }
+  if (classified.category === 'auth_expired') {
+    return classified.userFriendlyMessage;
   }
   if (
     msg.includes('auth/email-already-in-use') ||
@@ -168,24 +187,34 @@ export function formatFriendlyFirebaseError(error: unknown): string {
   if (msg.includes('auth/popup-closed-by-user')) {
     return 'Se cerró la ventana de Google antes de completar el inicio de sesión.';
   }
-  if (msg.includes('auth/too-many-requests')) {
+  if (classified.category === 'rate_limited' || msg.includes('auth/too-many-requests')) {
     return 'Demasiados intentos en poco tiempo. Espera unos minutos antes de volver a intentarlo.';
   }
-  if (msg.includes('offline') || msg.includes('network-request-failed')) {
-    return 'Sin conexión con el servidor en este momento. Verifica tu internet e intenta nuevamente.';
+  if (classified.category === 'permission_denied') {
+    return classified.userFriendlyMessage;
   }
-  if (msg.includes('permission-denied') || msg.includes('Missing or insufficient permissions')) {
-    return 'No tienes permisos para realizar esta operación.';
-  }
-  return 'Ocurrió un inconveniente al procesar tu solicitud. Intenta nuevamente en unos segundos.';
+  return 'Estamos teniendo una pequeña dificultad técnica. Si ya realizaste una operación, no la repitas hasta comprobar su estado. Puedes contactar con nosotras por WhatsApp.';
 }
 
+const CONNECTION_PROBE_KEY = 'dulzara_firestore_probe_v1';
+
 /**
- * Startup connectivity validation required by Firebase Integration guidelines.
+ * Startup connectivity validation guarded once per browser tab session so
+ * page reloads do not burn unnecessary Firestore read units on every navigation.
  */
 async function testConnection() {
   try {
+    if (typeof window !== 'undefined' && window.sessionStorage.getItem(CONNECTION_PROBE_KEY)) {
+      return;
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return;
+    }
     await getDocFromServer(doc(db, 'test', 'connection'));
+    recordClientRead(1, 'test/connection');
+    if (typeof window !== 'undefined') {
+      window.sessionStorage.setItem(CONNECTION_PROBE_KEY, '1');
+    }
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
       console.error('Please check your Firebase configuration.');

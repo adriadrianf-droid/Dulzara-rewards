@@ -259,8 +259,14 @@ export function checkOperationAllowedByEmergencyControls(
       }
       break;
     case 'campaign':
-      if (s.pauseCampaigns) {
-        return { allowed: false, reason: 'Las campañas promocionales están pausadas temporalmente.' };
+      if (s.pauseCampaigns || s.operationalMode === 'high_capacity' || s.operationalMode === 'emergency') {
+        return {
+          allowed: false,
+          reason:
+            s.operationalMode === 'emergency' || s.operationalMode === 'high_capacity'
+              ? 'Las campañas comerciales están pospuestas temporalmente mientras la plataforma opera en modo de protección de capacidad.'
+              : 'Las campañas promocionales están pausadas temporalmente.',
+        };
       }
       break;
   }

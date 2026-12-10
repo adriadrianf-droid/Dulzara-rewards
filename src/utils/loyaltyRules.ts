@@ -177,7 +177,12 @@ export const DEFAULT_PROGRAM_SETTINGS: ProgramSettings = {
   termsVersion: '2026.2',
   requireTermsReacceptance: false,
 
-  // Controles de emergencia y gobernanza
+  // Controles de emergencia, capacidad y gobernanza
+  operationalMode: 'normal',
+  capacityAlertTrackingPct: 60,
+  capacityAlertWarningPct: 80,
+  capacityAlertRiskPct: 90,
+  capacityAlertCriticalPct: 95,
   maintenanceMode: false,
   pauseRegistrations: false,
   pausePointCredits: false,
@@ -376,6 +381,16 @@ export function normalizeProgramSettings(
     bestiesHeadline: (raw.bestiesHeadline ?? '').trim().slice(0, 140),
     publicAnnouncementText: (raw.publicAnnouncementText ?? '').trim().slice(0, 220),
     publicAnnouncementActive: Boolean(raw.publicAnnouncementActive),
+    operationalMode:
+      raw.operationalMode === 'optimized' ||
+      raw.operationalMode === 'high_capacity' ||
+      raw.operationalMode === 'emergency'
+        ? raw.operationalMode
+        : 'normal',
+    capacityAlertTrackingPct: safeBoundedInt(raw.capacityAlertTrackingPct ?? 60, 60, 20, 95),
+    capacityAlertWarningPct: safeBoundedInt(raw.capacityAlertWarningPct ?? 80, 80, 30, 98),
+    capacityAlertRiskPct: safeBoundedInt(raw.capacityAlertRiskPct ?? 90, 90, 40, 99),
+    capacityAlertCriticalPct: safeBoundedInt(raw.capacityAlertCriticalPct ?? 95, 95, 50, 100),
     tiersConfig:
       Array.isArray(raw.tiersConfig) && raw.tiersConfig.length >= 2
         ? raw.tiersConfig.map((t, idx) => ({
@@ -1206,7 +1221,37 @@ export function buildProgramSettingsWritePayload(
     publicAnnouncementText: (normalizedCandidate.publicAnnouncementText ?? '').trim().slice(0, 220),
     publicAnnouncementActive: Boolean(normalizedCandidate.publicAnnouncementActive),
 
-    // Toggles y operación
+    // Toggles, capacidad y operación
+    operationalMode:
+      normalizedCandidate.operationalMode === 'optimized' ||
+      normalizedCandidate.operationalMode === 'high_capacity' ||
+      normalizedCandidate.operationalMode === 'emergency'
+        ? normalizedCandidate.operationalMode
+        : 'normal',
+    capacityAlertTrackingPct: safeBoundedInt(
+      normalizedCandidate.capacityAlertTrackingPct ?? 60,
+      60,
+      20,
+      95
+    ),
+    capacityAlertWarningPct: safeBoundedInt(
+      normalizedCandidate.capacityAlertWarningPct ?? 80,
+      80,
+      30,
+      98
+    ),
+    capacityAlertRiskPct: safeBoundedInt(
+      normalizedCandidate.capacityAlertRiskPct ?? 90,
+      90,
+      40,
+      99
+    ),
+    capacityAlertCriticalPct: safeBoundedInt(
+      normalizedCandidate.capacityAlertCriticalPct ?? 95,
+      95,
+      50,
+      100
+    ),
     pointsModuleEnabled: Boolean(normalizedCandidate.pointsModuleEnabled),
     referralsModuleEnabled: Boolean(normalizedCandidate.referralsModuleEnabled),
     maintenanceMode: Boolean(normalizedCandidate.maintenanceMode),

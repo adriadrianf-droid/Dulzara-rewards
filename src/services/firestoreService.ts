@@ -42,9 +42,19 @@ import {
 import {
   computeNameInitials,
   formatPublicBestieName,
-  getColombiaMonthKey,
 } from '../utils/bestiesEngine';
 import { computeSettingsDiff } from '../utils/operationsEngine';
+import {
+  firestoreQuotaBreaker,
+  invalidateCachedPublicSettings,
+  isPublicSettingsCacheFresh,
+  readCachedPublicSettings,
+  recordClientCacheHit,
+  recordClientRead,
+  recordClientWrite,
+  withExponentialBackoff,
+  writeCachedPublicSettings,
+} from '../utils/resilienceEngine';
 import { validateProgramSettingsPayload } from '../utils/securityGuard';
 
 export interface PaginatedResult<T> {
@@ -53,9 +63,8 @@ export interface PaginatedResult<T> {
   hasMore: boolean;
 }
 
-// In-memory TTL cache (5 minutes) & in-flight deduplication to minimize Firestore reads
-const CACHE_TTL_MS = 5 * 60 * 1000;
-let settingsCache: { data: ProgramSettings; expiresAt: number } | null = null;
+// Versioned memory + localStorage TTL cache & in-flight deduplication to minimize Firestore reads
+let settingsMemoryCache: { data: ProgramSettings; cachedAtMs: number } | null = null;
 const inflightRequests = new Map<string, Promise<unknown>>();
 
 function dedupe<T>(key: string, fetcher: () => Promise<T>): Promise<T> {
@@ -69,29 +78,68 @@ function dedupe<T>(key: string, fetcher: () => Promise<T>): Promise<T> {
 }
 
 export function invalidateProgramSettingsCache() {
-  settingsCache = null;
+  settingsMemoryCache = null;
+  invalidateCachedPublicSettings();
 }
 
 /**
- * Reads centralized public program configuration with 5-minute client caching
- * and automatic backward-compatible normalization for multi-Besties & all 6 config categories.
+ * Reads centralized public program configuration with versioned memory + localStorage TTL
+ * caching (adapting to operationalMode) and exponential backoff on transient errors.
+ * Financial transactions still pass { forceNetwork: true } when authoritative rules are required.
  */
-export async function fetchPublicProgramSettings(): Promise<ProgramSettings> {
+export async function fetchPublicProgramSettings(options?: {
+  forceNetwork?: boolean;
+}): Promise<ProgramSettings> {
   const now = Date.now();
-  if (settingsCache && settingsCache.expiresAt > now) {
-    return settingsCache.data;
+  const forceNetwork = Boolean(options?.forceNetwork);
+
+  if (!forceNetwork) {
+    if (
+      settingsMemoryCache &&
+      isPublicSettingsCacheFresh(
+        {
+          settings: settingsMemoryCache.data,
+          version: settingsMemoryCache.data.version ?? 1,
+          cachedAtMs: settingsMemoryCache.cachedAtMs,
+        },
+        now
+      )
+    ) {
+      recordClientCacheHit('settings/public_program (memory)');
+      return settingsMemoryCache.data;
+    }
+
+    const stored = readCachedPublicSettings();
+    if (stored && isPublicSettingsCacheFresh(stored, now)) {
+      const normalized = normalizeProgramSettings(stored.settings);
+      settingsMemoryCache = { data: normalized, cachedAtMs: stored.cachedAtMs };
+      recordClientCacheHit('settings/public_program (localStorage)');
+      return normalized;
+    }
   }
 
-  return dedupe('settings/public_program', async () => {
+  if (!firestoreQuotaBreaker.canAttempt(now)) {
+    const fallback = readCachedPublicSettings()?.settings;
+    return fallback ? normalizeProgramSettings(fallback) : DEFAULT_PROGRAM_SETTINGS;
+  }
+
+  return dedupe(forceNetwork ? 'settings/public_program:force' : 'settings/public_program', async () => {
     try {
-      const snap = await getDoc(doc(db, 'settings', 'public_program'));
+      const snap = await withExponentialBackoff(
+        () => getDoc(doc(db, 'settings', 'public_program')),
+        { maxAttempts: 2, breaker: firestoreQuotaBreaker }
+      );
+      recordClientRead(1, 'settings/public_program');
       const data = normalizeProgramSettings(
         snap.exists() ? (snap.data() as Partial<ProgramSettings>) : null
       );
-      settingsCache = { data, expiresAt: Date.now() + CACHE_TTL_MS };
+      const savedAt = Date.now();
+      settingsMemoryCache = { data, cachedAtMs: savedAt };
+      writeCachedPublicSettings(data, savedAt);
       return data;
     } catch {
-      return DEFAULT_PROGRAM_SETTINGS;
+      const fallback = readCachedPublicSettings()?.settings;
+      return fallback ? normalizeProgramSettings(fallback) : DEFAULT_PROGRAM_SETTINGS;
     }
   });
 }
@@ -100,7 +148,11 @@ export async function getMemberProfile(uid: string): Promise<UserProfile | null>
   return dedupe(`users/${uid}`, async () => {
     const path = `users/${uid}`;
     try {
-      const snap = await getDoc(doc(db, 'users', uid));
+      const snap = await withExponentialBackoff(
+        () => getDoc(doc(db, 'users', uid)),
+        { maxAttempts: 2, breaker: firestoreQuotaBreaker }
+      );
+      recordClientRead(1, 'users/{uid}');
       if (!snap.exists()) return null;
       return snap.data() as UserProfile;
     } catch (error) {
@@ -113,7 +165,11 @@ export async function getLoyaltyAccount(uid: string): Promise<LoyaltyAccount | n
   return dedupe(`loyaltyAccounts/${uid}`, async () => {
     const path = `loyaltyAccounts/${uid}`;
     try {
-      const snap = await getDoc(doc(db, 'loyaltyAccounts', uid));
+      const snap = await withExponentialBackoff(
+        () => getDoc(doc(db, 'loyaltyAccounts', uid)),
+        { maxAttempts: 2, breaker: firestoreQuotaBreaker }
+      );
+      recordClientRead(1, 'loyaltyAccounts/{uid}');
       if (!snap.exists()) return null;
       return snap.data() as LoyaltyAccount;
     } catch (error) {
@@ -123,8 +179,14 @@ export async function getLoyaltyAccount(uid: string): Promise<LoyaltyAccount | n
 }
 
 /**
- * Atomically initializes a new member's profile, zero-balance loyaltyAccount,
- * zero-PII Besties profile, and immutable Colombian Ley 1581 consent records.
+ * Idempotent & recoverable member initialization:
+ * - Safely recovers partial signups (e.g., Auth succeeded but Firestore failed midway)
+ *   without duplicating records or overwriting existing balances.
+ * - Eliminates unnecessary registration writes by deferring `bestieProfiles/{uid}` to
+ *   lazy Besties initialization (already handled seamlessly by `ensureMemberBestieSetup`)
+ *   and skipping the redundant `commercial_marketing` consent doc when opt-in is false.
+ *   Result: 4 writes on standard signup (users + loyaltyAccounts + terms consent + bestieDirectory),
+ *   5 writes if marketing opt-in or referral is included.
  */
 export async function createInitialMemberRecords(params: {
   uid: string;
@@ -138,6 +200,21 @@ export async function createInitialMemberRecords(params: {
   const memberCode = generateMemberCode(params.uid);
   const now = serverTimestamp();
   const effectiveTermsVersion = (params.termsVersion || LEGAL_DOC_VERSION).trim().slice(0, 32);
+
+  // Check existing documents first to guarantee idempotency on recovery retries
+  const [existingProfileSnap, existingAccountSnap, existingDirectorySnap] = await Promise.all([
+    getDoc(doc(db, 'users', params.uid)).catch(() => null),
+    getDoc(doc(db, 'loyaltyAccounts', params.uid)).catch(() => null),
+    getDoc(doc(db, 'bestieDirectory', memberCode)).catch(() => null),
+  ]);
+  recordClientRead(3, 'registration:idempotency-check');
+
+  if (existingProfileSnap?.exists() && existingAccountSnap?.exists()) {
+    return {
+      profile: existingProfileSnap.data() as UserProfile,
+      account: existingAccountSnap.data() as LoyaltyAccount,
+    };
+  }
 
   const profilePayload: Record<string, unknown> = {
     uid: params.uid,
@@ -161,6 +238,7 @@ export async function createInitialMemberRecords(params: {
     profilePayload.referredByCode = cleanRefCode;
     try {
       const codeSnap = await getDoc(doc(db, 'referralCodes', cleanRefCode));
+      recordClientRead(1, 'referralCodes/{code}');
       if (
         codeSnap.exists() &&
         codeSnap.data().active === true &&
@@ -173,7 +251,7 @@ export async function createInitialMemberRecords(params: {
     }
   }
 
-  const loyaltyPayload = {
+  const loyaltyPayload: LoyaltyAccount = {
     userId: params.uid,
     availablePoints: 0,
     pendingPoints: 0,
@@ -186,30 +264,45 @@ export async function createInitialMemberRecords(params: {
     updatedAt: now,
   };
 
-  const termsConsentId = `consent_${params.uid.slice(0, 16)}_terms_${Date.now()}`;
-  const marketingConsentId = `consent_${params.uid.slice(0, 16)}_mkt_${Date.now()}`;
+  // Deterministic consent doc IDs prevent duplicates if a registration batch is retried
+  const uidShort = params.uid.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 16);
+  const termsConsentId = `consent_${uidShort}_terms_reg`;
+  const marketingConsentId = `consent_${uidShort}_mkt_reg`;
 
   const batch = writeBatch(db);
-  batch.set(doc(db, 'users', params.uid), profilePayload);
-  batch.set(doc(db, 'loyaltyAccounts', params.uid), loyaltyPayload);
-  batch.set(doc(db, 'consentRecords', termsConsentId), {
-    userId: params.uid,
-    purpose: 'program_terms_and_data',
-    granted: true,
-    version: effectiveTermsVersion,
-    source: 'registration',
-    createdAt: now,
-  });
-  batch.set(doc(db, 'consentRecords', marketingConsentId), {
-    userId: params.uid,
-    purpose: 'commercial_marketing',
-    granted: Boolean(params.marketingOptIn),
-    version: effectiveTermsVersion,
-    source: 'registration',
-    createdAt: now,
-  });
+  let writesCount = 0;
 
-  if (resolvedReferrerUid && cleanRefCode) {
+  if (!existingProfileSnap?.exists()) {
+    batch.set(doc(db, 'users', params.uid), profilePayload);
+    writesCount += 1;
+    batch.set(doc(db, 'consentRecords', termsConsentId), {
+      userId: params.uid,
+      purpose: 'program_terms_and_data',
+      granted: true,
+      version: effectiveTermsVersion,
+      source: 'registration',
+      createdAt: now,
+    });
+    writesCount += 1;
+    if (params.marketingOptIn) {
+      batch.set(doc(db, 'consentRecords', marketingConsentId), {
+        userId: params.uid,
+        purpose: 'commercial_marketing',
+        granted: true,
+        version: effectiveTermsVersion,
+        source: 'registration',
+        createdAt: now,
+      });
+      writesCount += 1;
+    }
+  }
+
+  if (!existingAccountSnap?.exists()) {
+    batch.set(doc(db, 'loyaltyAccounts', params.uid), loyaltyPayload);
+    writesCount += 1;
+  }
+
+  if (resolvedReferrerUid && cleanRefCode && !existingProfileSnap?.exists()) {
     batch.set(doc(db, 'referrals', `ref_${params.uid}`), {
       referrerUserId: resolvedReferrerUid,
       referredUserId: params.uid,
@@ -221,56 +314,52 @@ export async function createInitialMemberRecords(params: {
       createdAt: now,
       updatedAt: now,
     });
+    writesCount += 1;
   }
 
-  // Initialize zero-PII Besties directory & profile seamlessly
-  const publicBestieName = formatPublicBestieName(params.displayName);
-  const bestieInitials = computeNameInitials(params.displayName);
-  batch.set(doc(db, 'bestieDirectory', memberCode), {
-    code: memberCode,
-    userId: params.uid,
-    publicName: publicBestieName,
-    initials: bestieInitials,
-    active: true,
-    updatedAt: now,
-  });
-  batch.set(doc(db, 'bestieProfiles', params.uid), {
-    userId: params.uid,
-    personalCode: memberCode,
-    publicName: publicBestieName,
-    initials: bestieInitials,
-    activeConnectionId: '',
-    activeBestieUserId: '',
-    activeBestieName: '',
-    activeBestieInitials: '',
-    activeConnectionsCount: 0,
-    lifetimeBestiePointsEarned: 0,
-    currentMonthKey: getColombiaMonthKey(),
-    currentMonthBestiePointsEarned: 0,
-    unlinksCount: 0,
-    updatedAt: now,
-  });
+  // Keep zero-PII Bestie directory ready for immediate code sharing;
+  // defer bestieProfiles/{uid} until first Besties module access (saves 1 write per signup).
+  if (!existingDirectorySnap?.exists()) {
+    const publicBestieName = formatPublicBestieName(params.displayName);
+    const bestieInitials = computeNameInitials(params.displayName);
+    batch.set(doc(db, 'bestieDirectory', memberCode), {
+      code: memberCode,
+      userId: params.uid,
+      publicName: publicBestieName,
+      initials: bestieInitials,
+      active: true,
+      updatedAt: now,
+    });
+    writesCount += 1;
+  }
 
-  try {
-    await batch.commit();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `users/${params.uid}`);
+  if (writesCount > 0) {
+    try {
+      await batch.commit();
+      recordClientWrite(writesCount, 'registration:init-member');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `users/${params.uid}`);
+    }
   }
 
   return {
-    profile: {
-      uid: params.uid,
-      memberCode,
-      displayName: profilePayload.displayName as string,
-      email: profilePayload.email as string,
-      whatsapp: profilePayload.whatsapp as string,
-      referredByCode: profilePayload.referredByCode as string | undefined,
-      marketingOptIn: Boolean(params.marketingOptIn),
-      preferences: [],
-      acceptedTermsVersion: effectiveTermsVersion,
-      status: 'active',
-    },
-    account: loyaltyPayload,
+    profile: existingProfileSnap?.exists()
+      ? (existingProfileSnap.data() as UserProfile)
+      : {
+          uid: params.uid,
+          memberCode,
+          displayName: profilePayload.displayName as string,
+          email: profilePayload.email as string,
+          whatsapp: profilePayload.whatsapp as string,
+          referredByCode: profilePayload.referredByCode as string | undefined,
+          marketingOptIn: Boolean(params.marketingOptIn),
+          preferences: [],
+          acceptedTermsVersion: effectiveTermsVersion,
+          status: 'active',
+        },
+    account: existingAccountSnap?.exists()
+      ? (existingAccountSnap.data() as LoyaltyAccount)
+      : loyaltyPayload,
   };
 }
 
@@ -305,6 +394,7 @@ export async function acceptUpdatedTermsVersion(params: {
 
 /**
  * Updates only voluntary, non-privileged fields on users/{uid} and logs consent changes.
+ * Skips Firestore write completely when no field actually changed (zero no-op writes).
  */
 export async function updateMemberProfileFields(params: {
   uid: string;
@@ -315,25 +405,38 @@ export async function updateMemberProfileFields(params: {
   previousMarketingOptIn: boolean;
   preferences: string[];
   termsVersion?: string;
-}): Promise<void> {
+  previousProfile?: Pick<UserProfile, 'displayName' | 'whatsapp' | 'birthDate' | 'preferences'>;
+}): Promise<{ changed: boolean }> {
+  const nextName = params.displayName.trim().slice(0, SCHEMA_LIMITS.DISPLAY_NAME_MAX);
+  const nextWhatsapp = params.whatsapp.trim().slice(0, SCHEMA_LIMITS.WHATSAPP_MAX);
+  const nextBirth = params.birthDate?.trim() ? params.birthDate.trim().slice(0, 10) : '';
+  const nextPrefs = params.preferences.slice(0, SCHEMA_LIMITS.PREFERENCES_MAX);
+
+  if (
+    params.previousProfile &&
+    params.previousProfile.displayName === nextName &&
+    params.previousProfile.whatsapp === nextWhatsapp &&
+    (params.previousProfile.birthDate || '') === nextBirth &&
+    params.marketingOptIn === params.previousMarketingOptIn &&
+    JSON.stringify(params.previousProfile.preferences ?? []) === JSON.stringify(nextPrefs)
+  ) {
+    return { changed: false };
+  }
+
   const now = serverTimestamp();
   const batch = writeBatch(db);
 
   const updates: Record<string, unknown> = {
-    displayName: params.displayName.trim().slice(0, SCHEMA_LIMITS.DISPLAY_NAME_MAX),
-    whatsapp: params.whatsapp.trim().slice(0, SCHEMA_LIMITS.WHATSAPP_MAX),
+    displayName: nextName,
+    whatsapp: nextWhatsapp,
     marketingOptIn: Boolean(params.marketingOptIn),
-    preferences: params.preferences.slice(0, SCHEMA_LIMITS.PREFERENCES_MAX),
+    preferences: nextPrefs,
+    birthDate: nextBirth,
     updatedAt: now,
   };
 
-  if (params.birthDate && params.birthDate.trim()) {
-    updates.birthDate = params.birthDate.trim().slice(0, 10);
-  } else {
-    updates.birthDate = '';
-  }
-
   batch.update(doc(db, 'users', params.uid), updates);
+  let writes = 1;
 
   if (params.marketingOptIn !== params.previousMarketingOptIn) {
     const consentId = `consent_${params.uid.slice(0, 16)}_mkt_${Date.now()}`;
@@ -345,10 +448,13 @@ export async function updateMemberProfileFields(params: {
       source: 'profile_update',
       createdAt: now,
     });
+    writes += 1;
   }
 
   try {
     await batch.commit();
+    recordClientWrite(writes, 'users/{uid}:profile-update');
+    return { changed: true };
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `users/${params.uid}`);
   }
@@ -501,6 +607,7 @@ export async function markNotificationAsRead(notificationId: string): Promise<vo
 export async function checkAdminDocument(uid: string): Promise<AdminUserRecord | null> {
   try {
     const snap = await getDoc(doc(db, 'admins', uid));
+    recordClientRead(1, 'admins/{uid}');
     if (!snap.exists()) return null;
     return snap.data() as AdminUserRecord;
   } catch {
@@ -759,7 +866,12 @@ export async function saveProgramSettingsWithAudit(params: {
   }
 
   invalidateProgramSettingsCache();
-  return normalizeProgramSettings(snapshotForHistory as Partial<ProgramSettings>);
+  const savedNormalized = normalizeProgramSettings(
+    snapshotForHistory as Partial<ProgramSettings>
+  );
+  writeCachedPublicSettings(savedNormalized);
+  recordClientWrite(4, 'settings/public_program+audit');
+  return savedNormalized;
 }
 
 /**

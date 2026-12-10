@@ -23,6 +23,7 @@ import {
   User,
 } from 'lucide-react';
 import { BrandMark, OFFICIAL_DULZARA_LOGO } from '../components/BrandMark';
+import { ModuleErrorBoundary } from '../components/ErrorBoundary';
 import {
   BenefitsMenuSheet,
   EarnPointsSheet,
@@ -33,6 +34,11 @@ import {
 import { BestiesHub } from '../components/member/BestiesHub';
 import { ProfileSection } from '../components/member/ProfileSection';
 import { useAuth } from '../context/AuthContext';
+import {
+  checkAuthThrottle,
+  getRemainingCooldownSeconds,
+  recordAuthThrottleAttempt,
+} from '../utils/authThrottle';
 import { formatFriendlyFirebaseError } from '../lib/firebase';
 import {
   acceptUpdatedTermsVersion,
@@ -89,6 +95,8 @@ export function MemberDashboard() {
     memberLoading,
     profile,
     loyaltyAccount,
+    isOffline,
+    usingOfflineData,
     needsOnboarding,
     isAdmin,
     settings,
@@ -104,9 +112,10 @@ export function MemberDashboard() {
   const [levelsOpen, setLevelsOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
 
-  // Copy & verification feedback states
+  // Copy & verification feedback states (with Spark-safe cooldown countdown)
   const [copiedMemberCode, setCopiedMemberCode] = useState(false);
   const [verificationNotice, setVerificationNotice] = useState('');
+  const [verifyCooldownSec, setVerifyCooldownSec] = useState(0);
   const [acceptingTerms, setAcceptingTerms] = useState(false);
 
   // Strict on-demand, cursor-paginated Firestore states (zero unnecessary reads)
@@ -223,12 +232,11 @@ export function MemberDashboard() {
     [user]
   );
 
+  // Strict on-demand loading: never load notifications or histories eagerly on mount.
+  // Keeps initial dashboard open at 2-4 direct Firestore reads!
   useEffect(() => {
-    if (!authReady || !user || !profile) return;
+    if (!authReady || !user || !profile || isOffline) return;
     setSectionError('');
-    if (!notifLoaded) {
-      void loadNotifications(null);
-    }
     if (activeTab === 'rewards' && !txLoaded) {
       void loadTransactions(null);
     } else if (activeTab === 'compras' && !ordersLoaded) {
@@ -241,19 +249,31 @@ export function MemberDashboard() {
     authReady,
     user,
     profile,
-    notifLoaded,
+    isOffline,
     txLoaded,
     ordersLoaded,
     refLoaded,
-    loadNotifications,
     loadTransactions,
     loadOrders,
     loadReferrals,
   ]);
 
+  useEffect(() => {
+    if (!user) return;
+    setVerifyCooldownSec(getRemainingCooldownSeconds('verify_email', user.uid));
+  }, [user]);
+
+  useEffect(() => {
+    if (!user || verifyCooldownSec <= 0) return;
+    const timer = window.setInterval(() => {
+      setVerifyCooldownSec(getRemainingCooldownSeconds('verify_email', user.uid));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [user, verifyCooldownSec]);
+
   const handleOpenNotifications = () => {
     setNotificationsOpen(true);
-    if (!notifLoaded) {
+    if (!notifLoaded && !isOffline) {
       void loadNotifications(null);
     }
   };
@@ -336,9 +356,17 @@ export function MemberDashboard() {
 
   const handleResendVerification = async () => {
     setVerificationNotice('');
+    const throttle = checkAuthThrottle('verify_email', user.uid);
+    if (!throttle.allowed) {
+      setVerifyCooldownSec(throttle.remainingSeconds);
+      setVerificationNotice(throttle.message || 'Espera un momento antes de reenviar.');
+      return;
+    }
     try {
       await sendEmailVerification(user);
-      setVerificationNotice('Te enviamos un nuevo correo de verificación.');
+      recordAuthThrottleAttempt('verify_email', user.uid);
+      setVerifyCooldownSec(getRemainingCooldownSeconds('verify_email', user.uid));
+      setVerificationNotice('Te enviamos un nuevo correo de verificación. Revisa tu bandeja o spam.');
     } catch (err) {
       setVerificationNotice(formatFriendlyFirebaseError(err));
     }
@@ -432,10 +460,13 @@ export function MemberDashboard() {
               </div>
               <button
                 type="button"
+                disabled={verifyCooldownSec > 0 || isOffline}
                 onClick={handleResendVerification}
-                className="dulzara-btn-white min-h-[36px] px-3.5 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
+                className="dulzara-btn-white min-h-[36px] px-3.5 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60 tabular-nums"
               >
-                Reenviar correo
+                {verifyCooldownSec > 0
+                  ? `Reenviar en ${verifyCooldownSec}s`
+                  : 'Reenviar correo'}
               </button>
             </div>
           )}
@@ -583,10 +614,13 @@ export function MemberDashboard() {
                 <div className="flex flex-col sm:flex-row gap-2.5 sm:gap-3">
                   <button
                     type="button"
+                    disabled={isOffline || usingOfflineData}
                     onClick={() => setUsePointsOpen(true)}
-                    className="dulzara-btn-cocoa dulzara-cta-shine dulzara-cta-hero flex-1 min-h-[46px] sm:min-h-[48px] px-5 py-2.5 rounded-full text-sm font-semibold cursor-pointer whitespace-nowrap"
+                    className="dulzara-btn-cocoa dulzara-cta-shine dulzara-cta-hero flex-1 min-h-[46px] sm:min-h-[48px] px-5 py-2.5 rounded-full text-sm font-semibold cursor-pointer whitespace-nowrap disabled:opacity-55"
                   >
-                    Usar mis puntos
+                    {isOffline || usingOfflineData
+                      ? 'Canjes requieren conexión'
+                      : 'Usar mis puntos'}
                   </button>
 
                   <button
@@ -692,6 +726,7 @@ export function MemberDashboard() {
 
           {/* ==================== TAB 2: PUNTOS (REWARDS) ==================== */}
           {activeTab === 'rewards' && (
+            <ModuleErrorBoundary moduleName="Mis puntos">
             <div key="rewards" className="animate-view-in space-y-5">
               <div className="space-y-1">
                 <h1 className="font-display text-2xl sm:text-[1.75rem] font-bold text-[#3B180A]">
@@ -814,26 +849,30 @@ export function MemberDashboard() {
                 )}
               </section>
             </div>
+            </ModuleErrorBoundary>
           )}
 
           {/* ==================== TAB 3: BESTIES 2.0 ==================== */}
           {activeTab === 'besties' && (
-            <BestiesHub
-              profile={profile}
-              loyaltyAccount={loyaltyAccount}
-              settings={settings}
-              referrals={referrals}
-              refLoaded={refLoaded}
-              refHasMore={refHasMore}
-              sectionLoading={sectionLoading}
-              onLoadMoreReferrals={() => void loadReferrals(refCursor)}
-              onRefreshMember={refreshMemberData}
-              initialConnectCode={initialBestieCode}
-            />
+            <ModuleErrorBoundary moduleName="Dulzara Besties">
+              <BestiesHub
+                profile={profile}
+                loyaltyAccount={loyaltyAccount}
+                settings={settings}
+                referrals={referrals}
+                refLoaded={refLoaded}
+                refHasMore={refHasMore}
+                sectionLoading={sectionLoading}
+                onLoadMoreReferrals={() => void loadReferrals(refCursor)}
+                onRefreshMember={refreshMemberData}
+                initialConnectCode={initialBestieCode}
+              />
+            </ModuleErrorBoundary>
           )}
 
           {/* ==================== TAB 4: COMPRAS ==================== */}
           {activeTab === 'compras' && (
+            <ModuleErrorBoundary moduleName="Mis compras">
             <div key="compras" className="animate-view-in space-y-5">
               <div className="space-y-1">
                 <h1 className="font-display text-2xl sm:text-[1.75rem] font-bold text-[#3B180A]">
@@ -951,10 +990,12 @@ export function MemberDashboard() {
                 )}
               </section>
             </div>
+            </ModuleErrorBoundary>
           )}
 
           {/* ==================== TAB 5: PERFIL ==================== */}
           {activeTab === 'perfil' && (
+            <ModuleErrorBoundary moduleName="Mi perfil">
             <div key="perfil" className="animate-view-in space-y-5">
               {/* Warm Member Pass Header */}
               <div className="dulzara-points-card rounded-[24px] p-5 flex items-center justify-between gap-3">
@@ -1116,6 +1157,7 @@ export function MemberDashboard() {
               {/* Editable Profile, Preferences & Ley 1581 Privacy */}
               <ProfileSection />
             </div>
+            </ModuleErrorBoundary>
           )}
         </div>
       </main>

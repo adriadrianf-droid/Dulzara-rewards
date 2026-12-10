@@ -31,6 +31,13 @@ import {
 } from '../utils/loyaltyRules';
 import { buildMemberIdShareWhatsappUrl } from '../utils/operationsEngine';
 import { checkOperationAllowedByEmergencyControls } from '../utils/securityGuard';
+import {
+  ANTI_ENUMERATION_PASSWORD_RESET_MESSAGE,
+  checkAuthThrottle,
+  evaluateAntiBotCheck,
+  getRemainingCooldownSeconds,
+  recordAuthThrottleAttempt,
+} from '../utils/authThrottle';
 
 const PENDING_REF_KEY = 'dulzara_pending_ref';
 
@@ -392,6 +399,8 @@ export function RegisterPage() {
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [submitError, setSubmitError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [honeypot, setHoneypot] = useState('');
+  const [formMountedAtMs] = useState<number>(() => Date.now());
   const [registeredMember, setRegisteredMember] = useState<{
     displayName: string;
     memberCode: string;
@@ -418,7 +427,24 @@ export function RegisterPage() {
 
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     setSubmitError('');
+
+    const botCheck = evaluateAntiBotCheck({
+      honeypotValue: honeypot,
+      formMountedAtMs,
+      submittedAtMs: Date.now(),
+    });
+    if (!botCheck.allowed) {
+      setSubmitError(botCheck.reason || 'Espera un momento e intenta nuevamente.');
+      return;
+    }
+
+    const submitThrottle = checkAuthThrottle('register_submit', 'register');
+    if (!submitThrottle.allowed) {
+      setSubmitError(submitThrottle.message || 'Espera unos segundos antes de intentar nuevamente.');
+      return;
+    }
 
     if (!registrationGuard.allowed) {
       setSubmitError(
@@ -440,14 +466,17 @@ export function RegisterPage() {
     setFieldErrors(validation.errors);
     if (!validation.valid) return;
 
+    recordAuthThrottleAttempt('register_submit', 'register');
     setSubmitting(true);
+    let authUserCreated = false;
     try {
       const cred = await createUserWithEmailAndPassword(
         auth,
         email.trim().toLowerCase(),
         password
       );
-      await updateProfile(cred.user, { displayName: displayName.trim() });
+      authUserCreated = true;
+      await updateProfile(cred.user, { displayName: displayName.trim() }).catch(() => undefined);
       const created = await createInitialMemberRecords({
         uid: cred.user.uid,
         displayName: displayName.trim(),
@@ -457,6 +486,8 @@ export function RegisterPage() {
         referredByCode: validation.normalizedReferralCode || undefined,
         termsVersion: settings.termsVersion,
       });
+      // Send initial verification email once and start 60s resend cooldown to protect Spark daily quota
+      recordAuthThrottleAttempt('verify_email', cred.user.uid);
       await sendEmailVerification(cred.user).catch(() => undefined);
       sessionStorage.removeItem(PENDING_REF_KEY);
       setRegisteredMember({
@@ -465,7 +496,17 @@ export function RegisterPage() {
       });
       await refreshMemberData();
     } catch (err) {
-      setSubmitError(formatFriendlyFirebaseError(err));
+      if (authUserCreated) {
+        // Resilient recovery: Auth account exists; let member complete Firestore profile on /completar-registro without deleting account
+        setSubmitError(
+          'Tu cuenta de acceso ya fue creada, pero hubo una interrupción al guardar tu perfil. Te llevaremos a completar tu registro con esta misma cuenta.'
+        );
+        window.setTimeout(() => {
+          navigate('/completar-registro', { replace: true });
+        }, 1200);
+      } else {
+        setSubmitError(formatFriendlyFirebaseError(err));
+      }
     } finally {
       setSubmitting(false);
     }
@@ -537,6 +578,18 @@ export function RegisterPage() {
       </div>
 
       <form onSubmit={handleRegister} className="space-y-4" noValidate>
+        {/* Invisible anti-bot honeypot field (zero friction for real customers) */}
+        <div className="sr-only" aria-hidden="true">
+          <label htmlFor="reg-company-website">Sitio web</label>
+          <input
+            id="reg-company-website"
+            type="text"
+            tabIndex={-1}
+            autoComplete="off"
+            value={honeypot}
+            onChange={(e) => setHoneypot(e.target.value)}
+          />
+        </div>
         <div>
           <label htmlFor="reg-name" className="block text-sm font-bold text-[#3B180A] mb-1.5">
             Nombre completo
@@ -920,15 +973,36 @@ export function RecoverPasswordPage() {
   const [sent, setSent] = useState(false);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [cooldownSeconds, setCooldownSeconds] = useState<number>(() =>
+    getRemainingCooldownSeconds('password_reset', 'global')
+  );
+
+  useEffect(() => {
+    if (cooldownSeconds <= 0) return;
+    const timer = window.setInterval(() => {
+      setCooldownSeconds(getRemainingCooldownSeconds('password_reset', 'global'));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [cooldownSeconds]);
 
   const handleReset = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     setError('');
+
+    const throttle = checkAuthThrottle('password_reset', 'global');
+    if (!throttle.allowed) {
+      setCooldownSeconds(throttle.remainingSeconds);
+      setError(throttle.message || 'Espera antes de solicitar otro correo.');
+      return;
+    }
+
     const cleanEmail = email.trim().toLowerCase();
     if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       setError('Ingresa un correo electrónico válido.');
       return;
     }
+
     setSubmitting(true);
     try {
       auth.languageCode = 'es';
@@ -943,10 +1017,14 @@ export function RecoverPasswordPage() {
           msg.includes('invalid-continue-uri')
         ) {
           await sendPasswordResetEmail(auth, cleanEmail);
+        } else if (msg.includes('auth/user-not-found')) {
+          // Strict anti-enumeration: show identical confirmation without revealing registered emails
         } else {
           throw err;
         }
       }
+      recordAuthThrottleAttempt('password_reset', 'global');
+      setCooldownSeconds(getRemainingCooldownSeconds('password_reset', 'global'));
       setSent(true);
     } catch (err) {
       setError(formatFriendlyFirebaseError(err));
@@ -965,12 +1043,25 @@ export function RecoverPasswordPage() {
           <div className="p-4 rounded-2xl dulzara-mint-card text-sm text-[#3B180A] flex items-start gap-3">
             <CheckCircle2 className="w-5 h-5 text-[#1B7448] shrink-0 mt-0.5" aria-hidden="true" />
             <div>
-              <p className="font-bold mb-1">Enlace enviado</p>
+              <p className="font-bold mb-1">Solicitud procesada</p>
               <p className="text-xs text-[#785447] leading-relaxed">
-                Si existe una cuenta con <strong className="font-bold text-[#3B180A]">{email}</strong>, abre el enlace que llegará a tu bandeja de entrada o spam para crear tu nueva contraseña.
+                {ANTI_ENUMERATION_PASSWORD_RESET_MESSAGE}
               </p>
             </div>
           </div>
+          {cooldownSeconds > 0 ? (
+            <p className="text-center text-xs text-[#765A51] tabular-nums">
+              Podrás solicitar otro enlace en {cooldownSeconds}s.
+            </p>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setSent(false)}
+              className="dulzara-btn-outline w-full min-h-[44px] py-2.5 px-4 rounded-2xl text-xs font-bold cursor-pointer"
+            >
+              Enviar otro correo de recuperación
+            </button>
+          )}
           <Link
             to="/login"
             className="dulzara-btn-cocoa block w-full text-center min-h-[48px] py-3 px-4 rounded-2xl text-sm font-bold"
@@ -1006,10 +1097,14 @@ export function RecoverPasswordPage() {
 
           <button
             type="submit"
-            disabled={submitting}
-            className="dulzara-btn-cocoa w-full min-h-[48px] py-2.5 px-4 rounded-2xl text-sm font-bold disabled:opacity-60 cursor-pointer"
+            disabled={submitting || cooldownSeconds > 0}
+            className="dulzara-btn-cocoa w-full min-h-[48px] py-2.5 px-4 rounded-2xl text-sm font-bold disabled:opacity-60 cursor-pointer tabular-nums"
           >
-            {submitting ? 'Enviando...' : 'Enviar enlace seguro'}
+            {submitting
+              ? 'Enviando...'
+              : cooldownSeconds > 0
+                ? `Espera ${cooldownSeconds}s para solicitar otro enlace`
+                : 'Enviar enlace seguro'}
           </button>
 
           <p className="text-center text-sm text-[#785447]">

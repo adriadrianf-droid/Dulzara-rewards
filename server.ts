@@ -79,9 +79,49 @@ const adminApp = FIREBASE_PROJECT_ID
     : initializeApp({ projectId: FIREBASE_PROJECT_ID })
   : null;
 
+function resolveFirestoreDatabaseId(): string {
+  if (process.env.VITE_FIREBASE_DATABASE_ID) {
+    return process.env.VITE_FIREBASE_DATABASE_ID.trim();
+  }
+  const configPath = path.resolve(__dirname, 'firebase-applet-config.json');
+  if (fs.existsSync(configPath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+      if (parsed.firestoreDatabaseId) {
+        return String(parsed.firestoreDatabaseId);
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return '(default)';
+}
+
+const FIRESTORE_DATABASE_ID = resolveFirestoreDatabaseId();
+const MAX_CONCURRENT_COMM_DISPATCHES = 2;
+let activeCommDispatches = 0;
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs = 12_000
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // Sliding-window rate limiter keyed by BOTH IP and Account UID (prevents single-account abuse without penalizing shared Wi-Fi)
 const rateBucket = new Map<string, { count: number; resetAt: number }>();
-function checkRateLimit(key: string, maxRequests: number, windowMs: number): boolean {
+function checkRateLimit(
+  key: string,
+  maxRequests: number,
+  windowMs: number
+): { allowed: boolean; retryAfterSec: number } {
   const now = Date.now();
   if (rateBucket.size > 5000) {
     for (const [k, v] of rateBucket.entries()) {
@@ -91,11 +131,25 @@ function checkRateLimit(key: string, maxRequests: number, windowMs: number): boo
   const entry = rateBucket.get(key);
   if (!entry || entry.resetAt <= now) {
     rateBucket.set(key, { count: 1, resetAt: now + windowMs });
-    return true;
+    return { allowed: true, retryAfterSec: 0 };
   }
-  if (entry.count >= maxRequests) return false;
+  if (entry.count >= maxRequests) {
+    return {
+      allowed: false,
+      retryAfterSec: Math.max(1, Math.ceil((entry.resetAt - now) / 1000)),
+    };
+  }
   entry.count += 1;
-  return true;
+  return { allowed: true, retryAfterSec: 0 };
+}
+
+function sendRateLimited(
+  res: express.Response,
+  retryAfterSec: number,
+  message: string
+): void {
+  res.setHeader('Retry-After', String(Math.max(1, retryAfterSec)));
+  res.status(429).json({ error: message, retryAfterSec: Math.max(1, retryAfterSec) });
 }
 
 const VALID_ADMIN_ROLES = new Set<AdminRole>(['super_admin', 'admin', 'operator', 'viewer']);
@@ -299,8 +353,9 @@ async function startServer() {
    */
   app.post('/api/auth/verify-admin', async (req, res) => {
     const clientIp = req.ip || 'unknown';
-    if (!checkRateLimit(`verify-admin:${clientIp}`, 35, 60_000)) {
-      res.status(429).json({ error: 'Demasiadas solicitudes. Intenta en un minuto.' });
+    const rl = checkRateLimit(`verify-admin:${clientIp}`, 35, 60_000);
+    if (!rl.allowed) {
+      sendRateLimited(res, rl.retryAfterSec, 'Demasiadas solicitudes. Intenta en un minuto.');
       return;
     }
 
@@ -337,8 +392,9 @@ async function startServer() {
    */
   app.post('/api/operations/validate-credit', async (req, res) => {
     const clientIp = req.ip || 'unknown';
-    if (!checkRateLimit(`validate-credit-ip:${clientIp}`, 80, 60_000)) {
-      res.status(429).json({ error: 'Demasiadas solicitudes. Intenta en un minuto.' });
+    const ipRl = checkRateLimit(`validate-credit-ip:${clientIp}`, 80, 60_000);
+    if (!ipRl.allowed) {
+      sendRateLimited(res, ipRl.retryAfterSec, 'Demasiadas solicitudes. Intenta en un minuto.');
       return;
     }
 
@@ -357,8 +413,13 @@ async function startServer() {
         return;
       }
 
-      if (!checkRateLimit(`validate-credit-uid:${verified.uid}`, 40, 60_000)) {
-        res.status(429).json({ error: 'Límite de frecuencia alcanzado para tu cuenta. Espera un minuto.' });
+      const uidRl = checkRateLimit(`validate-credit-uid:${verified.uid}`, 40, 60_000);
+      if (!uidRl.allowed) {
+        sendRateLimited(
+          res,
+          uidRl.retryAfterSec,
+          'Límite de frecuencia alcanzado para tu cuenta. Espera un minuto.'
+        );
         return;
       }
 
@@ -475,8 +536,13 @@ async function startServer() {
         return;
       }
 
-      if (!checkRateLimit(`validate-adj-uid:${verified.uid}`, 25, 60_000)) {
-        res.status(429).json({ error: 'Demasiados ajustes en un minuto. Espera un momento.' });
+      const adjRl = checkRateLimit(`validate-adj-uid:${verified.uid}`, 25, 60_000);
+      if (!adjRl.allowed) {
+        sendRateLimited(
+          res,
+          adjRl.retryAfterSec,
+          'Demasiados ajustes en un minuto. Espera un momento.'
+        );
         return;
       }
 
@@ -585,8 +651,9 @@ async function startServer() {
    */
   app.post('/api/besties/validate-action', async (req, res) => {
     const clientIp = req.ip || 'unknown';
-    if (!checkRateLimit(`besties-ip:${clientIp}`, 60, 60_000)) {
-      res.status(429).json({ error: 'Demasiadas solicitudes. Intenta en un minuto.' });
+    const bestiesIpRl = checkRateLimit(`besties-ip:${clientIp}`, 60, 60_000);
+    if (!bestiesIpRl.allowed) {
+      sendRateLimited(res, bestiesIpRl.retryAfterSec, 'Demasiadas solicitudes. Intenta en un minuto.');
       return;
     }
 
@@ -606,10 +673,13 @@ async function startServer() {
       const decoded = await getAdminAuth(adminApp).verifyIdToken(idToken);
       const actorUid = decoded.uid;
 
-      if (!checkRateLimit(`besties-uid:${actorUid}`, 15, 60_000)) {
+      const bestiesUidRl = checkRateLimit(`besties-uid:${actorUid}`, 15, 60_000);
+      if (!bestiesUidRl.allowed) {
+        res.setHeader('Retry-After', String(bestiesUidRl.retryAfterSec));
         res.status(429).json({
           valid: false,
           error: 'Has realizado varias solicitudes Bestie seguidas. Espera un minuto.',
+          retryAfterSec: bestiesUidRl.retryAfterSec,
         });
         return;
       }
@@ -706,8 +776,9 @@ async function startServer() {
    */
   app.post('/api/settings/validate-update', async (req, res) => {
     const clientIp = req.ip || 'unknown';
-    if (!checkRateLimit(`settings-ip:${clientIp}`, 30, 60_000)) {
-      res.status(429).json({ error: 'Demasiadas solicitudes. Intenta en un minuto.' });
+    const settingsRl = checkRateLimit(`settings-ip:${clientIp}`, 30, 60_000);
+    if (!settingsRl.allowed) {
+      sendRateLimited(res, settingsRl.retryAfterSec, 'Demasiadas solicitudes. Intenta en un minuto.');
       return;
     }
 
@@ -782,8 +853,13 @@ async function startServer() {
         return;
       }
 
-      if (!checkRateLimit(`direct-redeem-uid:${verified.uid}`, 40, 60_000)) {
-        res.status(429).json({ error: 'Demasiadas operaciones de canje. Espera un minuto.' });
+      const directRl = checkRateLimit(`direct-redeem-uid:${verified.uid}`, 40, 60_000);
+      if (!directRl.allowed) {
+        sendRateLimited(
+          res,
+          directRl.retryAfterSec,
+          'Demasiadas operaciones de canje. Espera un minuto.'
+        );
         return;
       }
 
@@ -861,13 +937,66 @@ async function startServer() {
   });
 
   /**
+   * Admin-only real runtime diagnostics (Node memory, uptime, Firebase target, email provider, concurrency).
+   * Strictly reports real measured server state — zero simulated or invented numbers.
+   */
+  app.get('/api/system/runtime-status', async (req, res) => {
+    try {
+      const verified = await verifyBearerUser(req.headers.authorization);
+      if (!verified || !hasAdminCapability(verified.adminRole, 'view_dashboard')) {
+        res.status(403).json({ error: 'Acceso restringido a administradores autorizados.' });
+        return;
+      }
+      const mem = process.memoryUsage();
+      const emailStatus = resolveEmailProviderStatus(process.env);
+      const emailFreeLimits =
+        emailStatus.provider === 'brevo'
+          ? { dailyLimit: 300, monthlyLimit: null, label: '300 correos/día (Brevo Free)' }
+          : emailStatus.provider === 'resend'
+            ? { dailyLimit: 100, monthlyLimit: 3000, label: '100/día · 3.000/mes (Resend Free)' }
+            : { dailyLimit: 0, monthlyLimit: 0, label: 'Sin proveedor conectado' };
+
+      res.json({
+        status: 'ok',
+        environment: IS_PROD ? 'production' : 'development',
+        nodeVersion: process.version,
+        uptimeSeconds: Math.floor(process.uptime()),
+        memoryRssMb: Math.round((mem.rss / (1024 * 1024)) * 10) / 10,
+        memoryHeapUsedMb: Math.round((mem.heapUsed / (1024 * 1024)) * 10) / 10,
+        firebaseProjectId: FIREBASE_PROJECT_ID || null,
+        firestoreDatabaseId: FIRESTORE_DATABASE_ID,
+        adminSdkMode: 'token_verification_only',
+        emailProvider: {
+          configured: emailStatus.configured,
+          provider: emailStatus.provider,
+          fromAddress: emailStatus.fromAddress || null,
+          limits: emailFreeLimits,
+        },
+        concurrency: {
+          activeCommDispatches,
+          maxConcurrentCommDispatches: MAX_CONCURRENT_COMM_DISPATCHES,
+          rateLimitBucketsActive: rateBucket.size,
+        },
+        measuredAt: new Date().toISOString(),
+      });
+    } catch {
+      res.status(401).json({ error: 'Sesión administrativa inválida o expirada.' });
+    }
+  });
+
+  /**
    * Real external email dispatch via Brevo or Resend API.
    * NEVER simulates or marks emails as sent without real provider HTTP 2xx confirmation.
    */
   app.post('/api/communications/send', async (req, res) => {
     const clientIp = req.ip || 'unknown';
-    if (!checkRateLimit(`comm-send-ip:${clientIp}`, 12, 60_000)) {
-      res.status(429).json({ error: 'Límite de frecuencia de envíos alcanzado. Espera un minuto.' });
+    const commRl = checkRateLimit(`comm-send-ip:${clientIp}`, 12, 60_000);
+    if (!commRl.allowed) {
+      sendRateLimited(
+        res,
+        commRl.retryAfterSec,
+        'Límite de frecuencia de envíos alcanzado. Espera un minuto.'
+      );
       return;
     }
 
@@ -877,6 +1006,16 @@ async function startServer() {
       return;
     }
 
+    if (activeCommDispatches >= MAX_CONCURRENT_COMM_DISPATCHES) {
+      res.setHeader('Retry-After', '10');
+      res.status(503).json({
+        error:
+          'Ya hay otros envíos de correo en progreso. Espera unos segundos para no saturar el servidor ni el proveedor.',
+      });
+      return;
+    }
+
+    activeCommDispatches += 1;
     try {
       const verified = await verifyBearerUser(req.headers.authorization);
       if (!verified || !hasAdminCapability(verified.adminRole, 'send_communications')) {
@@ -988,7 +1127,7 @@ async function startServer() {
             if (effectiveReplyTo) {
               brevoPayload.replyTo = { email: effectiveReplyTo, name: effectiveSenderName };
             }
-            const resp = await fetch('https://api.brevo.com/v3/smtp/email', {
+            const resp = await fetchWithTimeout('https://api.brevo.com/v3/smtp/email', {
               method: 'POST',
               headers: {
                 'api-key': process.env.BREVO_API_KEY || '',
@@ -1027,7 +1166,7 @@ async function startServer() {
             if (effectiveReplyTo) {
               resendPayload.reply_to = effectiveReplyTo;
             }
-            const resp = await fetch('https://api.resend.com/emails', {
+            const resp = await fetchWithTimeout('https://api.resend.com/emails', {
               method: 'POST',
               headers: {
                 Authorization: `Bearer ${process.env.RESEND_API_KEY || ''}`,
@@ -1053,11 +1192,16 @@ async function startServer() {
             }
           }
         } catch (err) {
+          const isTimeout = err instanceof Error && err.name === 'AbortError';
           results.push({
             uid,
             email,
             status: 'failed',
-            error: err instanceof Error ? err.message : 'Error de red al conectar con el proveedor.',
+            error: isTimeout
+              ? 'El proveedor de correo tardó más de 12 s en responder (tiempo agotado).'
+              : err instanceof Error
+                ? err.message
+                : 'Error de red al conectar con el proveedor.',
           });
         }
       }
@@ -1074,6 +1218,8 @@ async function startServer() {
       });
     } catch {
       res.status(401).json({ error: 'Sesión administrativa inválida o expirada.' });
+    } finally {
+      activeCommDispatches = Math.max(0, activeCommDispatches - 1);
     }
   });
 
@@ -1099,8 +1245,19 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir));
+    app.use(
+      express.static(distDir, {
+        setHeaders(res, filePath) {
+          if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          } else if (filePath.endsWith('index.html')) {
+            res.setHeader('Cache-Control', 'no-cache');
+          }
+        },
+      })
+    );
     app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }

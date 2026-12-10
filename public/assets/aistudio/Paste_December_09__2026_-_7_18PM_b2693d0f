@@ -1,0 +1,941 @@
+# DULZARA REWARDS — ESCALABILIDAD, OPTIMIZACIÓN EXTREMA Y ALTA DISPONIBILIDAD
+
+Actúa como un equipo de ingenieros senior especializados en arquitectura de software, Firebase, infraestructura cloud, DevOps, ciberseguridad, optimización de rendimiento, escalabilidad y Site Reliability Engineering (SRE).
+
+Necesito preparar Dulzara Rewards para atender cientos y miles de clientas sin que la aplicación se vuelva lenta, deje de permitir registros, agote innecesariamente sus cuotas, muestre pantallas en blanco o pierda información.
+
+Analiza exhaustivamente el código existente antes de modificarlo. No reconstruyas la aplicación desde cero.
+
+Conserva todas las cuentas, compras, puntos, canjes, referidos, vinculaciones Bestie, datos, configuraciones económicas, funcionalidades administrativas, seguridad e identidad visual existentes.
+
+Mantén Dulzara Store y Dulzara Rewards como aplicaciones independientes. No implementar cuentas de clientas en la tienda principal ni fusionar sus proyectos Firebase.
+
+## 1. Auditoría completa de infraestructura y límites
+
+Identifica y verifica la infraestructura realmente utilizada:
+
+- Proyecto Firebase y projectId.
+- Identificador y edición de Cloud Firestore.
+- Plan Spark o Blaze.
+- Existencia de un grupo de cuotas compartidas de Google AI Studio.
+- Firebase Authentication convencional o Identity Platform.
+- Proveedores de autenticación habilitados.
+- Alojamiento del frontend.
+- Alojamiento del backend.
+- Entorno de producción.
+- Cloud Run, Vercel u otros servicios utilizados.
+- Región de los servidores y base de datos.
+- Servicios de correo electrónico.
+- Firebase App Check.
+- Almacenamiento de archivos.
+- APIs externas.
+- Dependencias y servicios adicionales.
+
+Identifica los límites diarios, mensuales, de almacenamiento, conexiones, concurrencia, procesamiento, transferencia y registro correspondientes a cada servicio.
+
+Contrasta los límites con documentación oficial vigente.
+
+No inventes cuotas ni asumas que utilizamos Firestore Standard si actualmente estamos conectados a una base Enterprise aprovisionada por Google AI Studio.
+
+Determina cuáles límites pueden provocar una interrupción real de la plataforma.
+
+## 2. Límites de referencia que debes considerar
+
+Firebase Authentication:
+
+- Las cuentas registradas no tienen un límite general de cantidad.
+- La creación de cuentas está limitada inicialmente a 100 por hora por dirección IP.
+- En Spark, los correos de verificación tienen una cuota de 1.000 diarios.
+- La recuperación de contraseña tiene una cuota de 150 correos diarios.
+- El inicio de sesión mediante enlace por correo tiene una cuota de 5 correos diarios.
+- Firebase Authentication con Identity Platform en Spark tiene un límite de 3.000 usuarios activos diarios para proveedores de nivel 1.
+
+Firestore Standard gratuito:
+
+- 50.000 lecturas de documentos diarias.
+- 20.000 escrituras diarias.
+- 20.000 eliminaciones diarias.
+- 1 GiB de almacenamiento.
+- 10 GiB mensuales de transferencia saliente.
+
+Grupo de cuotas de Firestore aprovisionado por Google AI Studio:
+
+- 50.000 unidades de lectura diarias.
+- 40.000 unidades de escritura diarias.
+- 50.000 unidades de actualización en tiempo real diarias.
+- 1 GiB de almacenamiento.
+- 10 GiB de transferencia mensual.
+
+Verifica cuáles corresponden realmente a nuestra infraestructura.
+
+Las unidades de Enterprise no deben tratarse automáticamente como equivalentes a operaciones sobre documentos de Standard.
+
+No habilitar facturación ni contratar servicios de pago sin autorización expresa.
+
+## 3. Optimización del registro de clientas
+
+Revisa completamente el flujo de registro.
+
+Elimina cualquier restricción artificial que limite la cantidad total de cuentas.
+
+Optimiza:
+
+- Registro por correo y contraseña.
+- Inicio de sesión con Google.
+- Creación del perfil.
+- Generación del identificador de miembro.
+- Creación de códigos de referido.
+- Registro de autorizaciones.
+- Inicialización de la cuenta de fidelización.
+
+No generar documentos innecesarios durante el registro.
+
+Crear documentos secundarios únicamente cuando sean necesarios, siempre que esto no comprometa la integridad del sistema.
+
+Implementar un mecanismo idempotente de inicialización de cuentas.
+
+Si Firebase Authentication crea correctamente una cuenta, pero Firestore falla durante la creación del perfil, permitir recuperar y completar posteriormente el registro utilizando esa misma cuenta.
+
+No obligar a la clienta a eliminar su cuenta o registrarse nuevamente.
+
+Evitar cuentas incompletas, perfiles duplicados y generación repetida de códigos.
+
+Mantener el teléfono de WhatsApp como dato de contacto sin introducir verificación por SMS de pago.
+
+Implementar protección contra registros automatizados y abuso sin dificultar el acceso a clientas legítimas.
+
+## 4. Gestión de correos de autenticación
+
+Optimizar el envío de correos de verificación y recuperación de contraseña.
+
+Implementar:
+
+- Tiempo de espera entre reenvíos.
+- Prevención de solicitudes duplicadas.
+- Botones que indiquen cuándo puede solicitarse otro correo.
+- Mensajes claros cuando se alcance un límite.
+- Recuperación segura de cuentas.
+- Prevención de enumeración de correos registrados.
+
+No enviar correos de verificación repetidamente cada vez que una clienta inicia sesión.
+
+No utilizar el sistema de correos de Firebase Authentication para promociones comerciales.
+
+Mantener separadas las cuotas de autenticación y las del proveedor de email marketing.
+
+## 5. Reducir drásticamente las lecturas de Firebase
+
+Audita todas las operaciones getDoc, getDocs, onSnapshot y consultas realizadas desde el backend.
+
+Identifica:
+
+- Consultas duplicadas.
+- Lecturas innecesarias.
+- Consultas realizadas durante cada renderizado.
+- Listeners permanentes.
+- Lecturas de colecciones completas.
+- Consultas repetitivas de configuraciones.
+- Consultas N+1.
+- Recargas innecesarias.
+- Consultas ejecutadas aunque la sección no esté visible.
+- Lecturas adicionales generadas por índices y reglas de seguridad.
+
+Establece como objetivo que consultar inicialmente el panel principal de una clienta requiera aproximadamente entre 3 y 5 lecturas directas de documentos, siempre que la arquitectura y seguridad lo permitan.
+
+Mide el consumo real y explica cualquier diferencia.
+
+La pantalla principal debe utilizar datos consolidados, incluyendo:
+
+- Saldo disponible.
+- Puntos pendientes y reservados.
+- Nivel.
+- Progreso.
+- Número de Besties.
+- Total de recompensas obtenidas.
+- Notificaciones pendientes.
+- Resumen de actividad.
+
+No cargar automáticamente todos los historiales de compras, puntos, referidos y Besties.
+
+Cargar los detalles únicamente cuando la clienta abra la sección correspondiente.
+
+## 6. Sistema de caché eficiente
+
+Implementa una estrategia de caché apropiada para cada tipo de información.
+
+### Información pública
+
+Utilizar caché y CDN para:
+
+- Identidad visual.
+- Logos e iconos.
+- Imágenes.
+- Tipografías.
+- Textos públicos.
+- Preguntas frecuentes.
+- Condiciones comerciales vigentes.
+- Información general del negocio.
+
+### Configuraciones
+
+Crear un sistema centralizado de configuración versionada.
+
+No realizar una lectura independiente de configuración por cada componente.
+
+Compartir los datos mediante un contexto o proveedor central de la aplicación.
+
+Utilizar caché con invalidación controlada cuando el administrador publique una nueva versión.
+
+Garantizar que los cambios administrativos se reflejen en cálculos, textos, avisos, términos, simuladores y todas las secciones.
+
+No permitir que una configuración desactualizada del navegador autorice una operación económica incorrecta.
+
+El servidor utilizará siempre las reglas válidas aplicables a la operación.
+
+### Información privada
+
+Utilizar caché aislada por usuario y sesión cuando resulte apropiado.
+
+No almacenar datos privados en cachés públicas o compartidas.
+
+Limpiar la información local al cerrar sesión.
+
+No utilizar saldos almacenados en caché como autorización definitiva para realizar canjes.
+
+## 7. Optimización de consultas y paginación
+
+Aplicar paginación mediante cursores en:
+
+- Clientas.
+- Compras.
+- Movimientos.
+- Canjes.
+- Referidos.
+- Besties.
+- Notificaciones.
+- Campañas.
+- Auditoría.
+
+Utilizar inicialmente páginas de entre 15 y 25 registros, adaptándolas cuando exista una justificación.
+
+Implementar búsquedas selectivas por campos normalizados e indexados.
+
+No descargar miles de clientas para filtrarlas en el navegador.
+
+Incorporar debounce y cancelación de solicitudes anteriores al realizar búsquedas.
+
+Evitar repetir consultas cuando se navega entre pantallas.
+
+Revisar y desplegar todos los índices necesarios.
+
+No considerar opcionales los índices sin los cuales determinadas consultas fallan.
+
+## 8. Optimización de escrituras
+
+Audita todas las operaciones setDoc, updateDoc, addDoc, transacciones y escrituras agrupadas.
+
+Evitar:
+
+- Escribir datos cada vez que una clienta abre una página.
+- Actualizar la última actividad constantemente.
+- Registrar cada clic en Firestore.
+- Duplicar información innecesariamente.
+- Guardar estadísticas repetidas.
+- Generar notificaciones duplicadas.
+- Escribir cambios cuando los valores no han cambiado.
+- Crear documentos exclusivamente para llenar interfaces.
+
+Mantener actualizaciones incrementales.
+
+No recalcular los saldos leyendo todo el historial.
+
+No confundir un batch con una única escritura facturable: cada documento modificado puede consumir cuota.
+
+Preservar las transacciones necesarias para proteger la consistencia económica.
+
+## 9. Escalabilidad de Dulzara Besties
+
+Este módulo requiere especial atención porque una clienta puede estar vinculada a muchas Besties.
+
+No utilizar arrays ilimitados de vinculaciones dentro de un único documento.
+
+Crear relaciones individuales con consultas paginadas e índices adecuados.
+
+Evitar que una sola compra intente actualizar una cantidad ilimitada de documentos dentro de una transacción.
+
+Implementar un sistema de procesamiento persistente y escalable para recompensas destinadas a múltiples Besties.
+
+Cuando el número de beneficiarias sea reducido, utilizar transacciones seguras cuando resulte viable.
+
+Cuando el volumen sea elevado:
+
+- Registrar la compra de manera segura.
+- Guardar la configuración económica aplicable.
+- Determinar las beneficiarias elegibles.
+- Establecer un presupuesto máximo de recompensas.
+- Crear tareas persistentes de procesamiento.
+- Procesar las recompensas en lotes controlados.
+- Registrar qué beneficiarias fueron procesadas.
+- Permitir reanudar tareas interrumpidas.
+- Prevenir acreditaciones duplicadas.
+- Actualizar el estado final de la operación.
+
+Cada acreditación individual deberá ser atómica e idempotente.
+
+No depender exclusivamente de tareas en memoria ni de procesos que puedan detenerse cuando el servidor se apaga.
+
+No declarar el procesamiento finalizado hasta que todas las recompensas correspondientes hayan sido registradas.
+
+Si una compra se cancela durante el procesamiento, detener y compensar de manera segura las operaciones correspondientes.
+
+No contratar servicios de colas o ejecución programada de pago sin autorización.
+
+Si el entorno gratuito no permite procesamiento automático persistente, implementar una cola recuperable con procesamiento administrativo controlado y documentar claramente sus limitaciones.
+
+## 10. Evitar cuellos de botella y documentos sobrecargados
+
+Identifica documentos que reciban demasiadas actualizaciones simultáneas.
+
+Especialmente:
+
+- Estadísticas generales.
+- Contadores globales.
+- Presupuestos promocionales.
+- Configuraciones.
+- Registros de actividad.
+- Indicadores diarios.
+
+No actualizar un mismo documento global con cada visita o acción de cada clienta.
+
+Utilizar agregaciones incrementales, contadores distribuidos cuando estén justificados y consolidación periódica.
+
+No almacenar historiales ilimitados dentro de documentos de usuario.
+
+En Firestore Standard, considerar el límite de 1 MiB por documento y los límites de tamaño, duración y operaciones de las transacciones.
+
+Evitar índices innecesarios sobre textos extensos, arrays y campos no consultados.
+
+Respetar los límites de la edición real de Firestore.
+
+Aplicar las recomendaciones oficiales de distribución de carga y crecimiento gradual del tráfico.
+
+## 11. Optimización de almacenamiento
+
+Audita el tamaño aproximado de:
+
+- Perfiles de clientas.
+- Compras.
+- Movimientos.
+- Lotes de puntos.
+- Canjes.
+- Referidos.
+- Vinculaciones Bestie.
+- Notificaciones.
+- Auditoría.
+- Índices.
+- Configuraciones.
+
+Realiza proyecciones para:
+
+- 1.000 clientas registradas.
+- 5.000 clientas.
+- 10.000 clientas.
+- 25.000 clientas.
+- 50.000 clientas.
+
+Considera diferentes cantidades de compras, vinculaciones y movimientos por clienta.
+
+No almacenar imágenes, documentos o archivos extensos en Base64 dentro de Firestore.
+
+Optimizar logos, favicon y recursos gráficos.
+
+No introducir Cloud Storage for Firebase si requiere habilitar Blaze sin autorización.
+
+Diseñar políticas de conservación para notificaciones antiguas, registros técnicos y datos secundarios.
+
+No eliminar movimientos financieros, auditoría o información necesaria para garantizar los derechos de las clientas.
+
+Si se necesita archivado, implementar un procedimiento seguro y verificable.
+
+No activar TTL administrado, respaldos gestionados u otras funcionalidades que requieran facturación sin autorización.
+
+## 12. Optimización del frontend
+
+La aplicación debe cargar rápidamente incluso desde teléfonos económicos y conexiones móviles lentas.
+
+Implementar:
+
+- Code splitting.
+- Lazy loading de rutas.
+- Carga diferida de gráficos.
+- Compresión de recursos.
+- Imágenes WebP o AVIF cuando corresponda.
+- Iconos optimizados.
+- Eliminación de dependencias innecesarias.
+- Reducción del tamaño de JavaScript.
+- Caché HTTP.
+- CDN.
+- Carga prioritaria de recursos esenciales.
+- Virtualización de tablas extensas cuando sea necesaria.
+- Prevención de renderizados repetidos.
+- Animaciones ligeras.
+
+No cargar el código del panel administrativo cuando una clienta visita la página pública.
+
+No cargar herramientas de análisis, gráficos o módulos administrativos pesados hasta que sean utilizados.
+
+Mantener la estética cálida, femenina, elegante y natural de Dulzara.
+
+Establecer como objetivos de rendimiento:
+
+- LCP igual o inferior a 2,5 segundos.
+- INP igual o inferior a 200 milisegundos.
+- CLS igual o inferior a 0,1.
+
+Medir estos indicadores en condiciones móviles representativas y distinguir resultados de laboratorio de datos reales.
+
+## 13. Evitar páginas en blanco
+
+Implementar manejo global de errores mediante Error Boundaries y mecanismos adecuados para solicitudes asíncronas.
+
+Proteger cada módulo para que un fallo secundario no provoque el colapso completo de la aplicación.
+
+Si falla el módulo Besties, las demás secciones deben poder seguir funcionando cuando sus recursos estén disponibles.
+
+Implementar estados visuales para:
+
+- Cargando.
+- Sin conexión.
+- Conexión lenta.
+- Error temporal.
+- Datos no disponibles.
+- Sesión vencida.
+- Permisos insuficientes.
+- Cuota agotada.
+- Mantenimiento.
+- Servicio temporalmente saturado.
+
+Nunca mostrar una página completamente en blanco por un error controlable.
+
+Incluir botones para:
+
+- Reintentar.
+- Volver al inicio.
+- Contactar por WhatsApp.
+- Consultar el estado del servicio.
+
+Utilizar mensajes cálidos y comprensibles.
+
+Ejemplo:
+
+«Estamos teniendo una pequeña dificultad técnica. Si ya realizaste una operación, no la repitas hasta comprobar su estado. Puedes contactar con nosotras por WhatsApp».
+
+No afirmar que una operación fue exitosa si no existe confirmación persistente.
+
+## 14. Modo de funcionamiento con conexión limitada
+
+Preparar una experiencia de lectura limitada cuando no haya conexión.
+
+Cuando resulte seguro, permitir consultar información previamente almacenada de:
+
+- Saldo consultado anteriormente.
+- Beneficios.
+- Condiciones generales.
+- Información de contacto.
+- Historial reciente.
+
+Mostrar claramente la fecha de la última actualización y que los datos pueden estar desactualizados.
+
+No permitir canjes, acreditaciones económicas o modificaciones críticas utilizando exclusivamente datos offline.
+
+No almacenar solicitudes económicas pendientes de manera que puedan ejecutarse posteriormente sin autorización o generar duplicados.
+
+Si se implementa una PWA o service worker, garantizar que las nuevas versiones se actualicen correctamente y no mantengan reglas económicas obsoletas.
+
+## 15. Optimización del backend
+
+Analiza el backend real y su entorno de producción.
+
+Identifica:
+
+- Endpoints disponibles.
+- Consumo de memoria.
+- Uso de CPU.
+- Tiempo de respuesta.
+- Solicitudes simultáneas.
+- Límites de ejecución.
+- Conexiones a Firestore.
+- Reinicios.
+- Cold starts.
+- Dependencias.
+- Tamaño de respuestas.
+
+Reutilizar instancias del SDK cuando resulte apropiado.
+
+No inicializar Firebase Admin SDK innecesariamente por cada solicitud.
+
+Implementar límites de tamaño de solicitudes, timeouts, validación y control de concurrencia.
+
+Evitar procesamiento intensivo dentro de solicitudes interactivas.
+
+No confiar en el sistema de archivos temporal del servidor para guardar operaciones importantes.
+
+Utilizar secretos exclusivamente del lado del servidor.
+
+Si el entorno Starter Tier impide utilizar los permisos necesarios de Firebase Admin SDK, identificarlo expresamente.
+
+No simular que el backend tiene permisos que realmente no posee ni debilitar las reglas de Firestore para ocultar el problema.
+
+Mantener la aplicación preparada para migrar a un entorno de producción compatible cuando sea necesario.
+
+## 16. Evaluación del alojamiento web
+
+Verifica si actualmente utilizamos Vercel, Cloud Run de Google AI Studio u otra plataforma.
+
+Investiga y documenta:
+
+- Límites del plan.
+- Compatibilidad con uso comercial.
+- Solicitudes mensuales.
+- Transferencia.
+- Memoria.
+- CPU.
+- Concurrencia.
+- Duración de funciones.
+- Disponibilidad.
+- Restricciones del backend.
+
+Considera separar la distribución del frontend estático del backend cuando esto mejore significativamente el rendimiento y disponibilidad.
+
+Evalúa alternativas como Cloudflare Pages y Workers, Firebase Hosting o Cloud Run.
+
+No migres automáticamente la aplicación.
+
+Comprueba primero la compatibilidad técnica, permisos, cuotas y condiciones comerciales.
+
+Recuerda que Vercel Hobby está destinado al uso personal no comercial.
+
+Prioriza una arquitectura sostenible que pueda evolucionar sin reconstruir toda la aplicación.
+
+No habilitar facturación sin autorización.
+
+## 17. Centro de monitorización y capacidad
+
+Crear una sección administrativa denominada «Sistema y rendimiento».
+
+Debe mostrar, cuando las métricas estén realmente disponibles:
+
+- Estado de Firebase Authentication.
+- Estado de Firestore.
+- Estado del backend.
+- Estado del servicio de correo.
+- Lecturas consumidas.
+- Escrituras consumidas.
+- Eliminaciones.
+- Almacenamiento.
+- Transferencia.
+- Clientas registradas.
+- Clientas activas.
+- Nuevos registros.
+- Solicitudes rechazadas.
+- Tiempo de respuesta.
+- Errores.
+- Operaciones pendientes.
+- Procesamiento de Besties.
+- Estado de índices.
+- Estado de App Check.
+
+Diferenciar:
+
+- Métricas oficiales.
+- Métricas estimadas.
+- Métricas no disponibles.
+
+No inventar porcentajes de consumo ni afirmar que existe monitorización oficial si no se tienen permisos.
+
+Utilizar las APIs oficiales de monitorización cuando estén disponibles, sean compatibles y no generen costos no autorizados.
+
+Cuando no sea posible, proporcionar accesos directos a las consolas oficiales y estimaciones claramente identificadas.
+
+No registrar cada lectura mediante una escritura adicional en Firestore.
+
+## 18. Alertas preventivas de capacidad
+
+Implementar umbrales configurables para advertir al administrador cuando el consumo se acerque a los límites.
+
+Valores iniciales sugeridos:
+
+- 60%: seguimiento.
+- 80%: advertencia.
+- 90%: situación de riesgo.
+- 95%: situación crítica.
+
+Estos son umbrales internos, no cuotas adicionales oficiales.
+
+Generar alertas basadas en métricas fiables y con una frecuencia adecuada.
+
+No generar notificaciones repetitivas.
+
+Mostrar qué recurso está próximo a agotarse y sugerir medidas concretas.
+
+Incluir proyecciones de consumo según el ritmo observado.
+
+Cuando no existan datos suficientes, indicar que no puede realizarse una proyección fiable.
+
+## 19. Degradación controlada del servicio
+
+Implementar modos operativos que permitan preservar las funciones esenciales ante aumentos de tráfico.
+
+### Modo normal
+
+Todas las funcionalidades habilitadas.
+
+### Modo optimizado
+
+Mayor reutilización de caché y menor frecuencia de consultas secundarias.
+
+### Modo capacidad elevada
+
+Reducir o posponer:
+
+- Estadísticas complejas.
+- Cálculos secundarios.
+- Exportaciones grandes.
+- Campañas comerciales.
+- Procesamientos no urgentes.
+
+### Modo emergencia
+
+Proteger:
+
+- Autenticación, mientras el proveedor esté disponible.
+- Consulta de saldo cuando sea posible.
+- Compras registradas.
+- Integridad de recompensas.
+- Canjes confirmados.
+- Operaciones pendientes.
+- Información de contacto.
+
+No reducir controles de seguridad para mejorar rendimiento.
+
+No otorgar puntos ni confirmar canjes sin persistencia real.
+
+Si la base de datos alcanza su cuota y deja de responder, mostrar una página de contingencia independiente de Firestore, con información de contacto y opciones de reintento.
+
+No prometer disponibilidad de operaciones que dependen de un recurso agotado.
+
+Permitir activar estos modos manualmente desde administración mediante mecanismos que sigan siendo accesibles cuando resulte técnicamente posible.
+
+## 20. Gestión de errores de cuota y saturación
+
+Detectar correctamente errores como:
+
+- RESOURCE_EXHAUSTED.
+- HTTP 429.
+- HTTP 503.
+- HTTP 504.
+- Firebase auth/too-many-requests.
+- Firebase auth/quota-exceeded.
+- Errores de conexión.
+- Timeouts.
+- Errores de disponibilidad.
+
+Diferenciar errores temporales, límites diarios agotados, fallos de permisos y errores permanentes.
+
+Utilizar reintentos limitados con exponential backoff y jitter únicamente cuando corresponda.
+
+Respetar Retry-After cuando exista.
+
+No ejecutar bucles de reintento constantes.
+
+Implementar circuit breakers cuando resulten apropiados.
+
+Si una cuota diaria está agotada, evitar que miles de navegadores continúen enviando solicitudes inútiles.
+
+Preparar recuperación controlada cuando el servicio vuelva a estar disponible.
+
+## 21. Seguridad contra bots y ataques de saturación
+
+Conservar y reforzar todas las medidas de seguridad existentes.
+
+Proteger contra:
+
+- Registros masivos automatizados.
+- Fuerza bruta.
+- Solicitudes excesivas.
+- Spam de referidos.
+- Spam de vinculaciones Bestie.
+- Enumeración de cuentas.
+- Abuso de búsquedas.
+- Ataques de denegación de servicio.
+- Agotamiento intencional de cuotas.
+- Manipulación de puntos.
+- Solicitudes duplicadas.
+
+Implementar límites de frecuencia proporcionales y compatibles con el entorno.
+
+No utilizar una escritura de Firestore para cada solicitud como mecanismo principal de rate limiting, porque esto podría facilitar el agotamiento de las cuotas.
+
+Evaluar protecciones en CDN, infraestructura y backend.
+
+Configurar Firebase App Check cuando resulte compatible.
+
+Controlar también los límites del proveedor de App Check.
+
+No confundir App Check con autenticación o autorización.
+
+No bloquear automáticamente clientas legítimas por compartir una dirección IP.
+
+Mantener protección estricta de credenciales y secretos.
+
+## 22. Escalabilidad de comunicaciones y email marketing
+
+Identifica el proveedor de correo realmente utilizado.
+
+Verifica:
+
+- Límite diario.
+- Límite mensual.
+- Solicitudes permitidas.
+- Número de contactos.
+- Verificación de dominio.
+- Restricciones del plan.
+- Costos potenciales.
+
+No intentar enviar miles de correos simultáneamente si nuestro plan no lo permite.
+
+Implementar una cola de comunicaciones con:
+
+- Envíos por lotes.
+- Límites configurables.
+- Programación cuando exista infraestructura compatible.
+- Estado individual de cada envío.
+- Prevención de duplicados.
+- Gestión de rebotes.
+- Cancelación de suscripción.
+- Pausa de campañas.
+- Reintentos limitados.
+
+Priorizar comunicaciones operativas frente a promociones.
+
+Las campañas comerciales no deben bloquear registros, canjes, compras o acreditaciones.
+
+No utilizar el correo como requisito indispensable para que el sistema de recompensas pueda operar, salvo las verificaciones de identidad necesarias.
+
+No habilitar facturación sin autorización.
+
+## 23. Protección de operaciones económicas durante fallos
+
+Toda compra, acreditación, ajuste, canje o devolución debe disponer de un identificador único.
+
+Implementar idempotencia persistente.
+
+Si el administrador confirma una compra y pierde la conexión, debe poder consultar si fue procesada antes de repetirla.
+
+No permitir duplicaciones por:
+
+- Doble clic.
+- Recarga.
+- Timeout.
+- Reintento.
+- Reinicio del servidor.
+- Pérdida de conexión.
+- Procesamiento simultáneo.
+
+Preservar la consistencia de puntos ordinarios, Besties y referidos.
+
+Implementar un sistema de reconciliación que permita identificar operaciones incompletas y recuperar únicamente las partes pendientes.
+
+No realizar correcciones automáticas que eliminen movimientos históricos o alteren injustificadamente los saldos.
+
+## 24. Pruebas de carga y escalabilidad
+
+No te limites a comprobar que la aplicación compila o que sus botones funcionan.
+
+Crea pruebas automatizadas de rendimiento mediante herramientas apropiadas como k6 o Artillery y pruebas de navegador.
+
+Utiliza Firebase Emulator Suite o un entorno de pruebas aislado autorizado.
+
+No realizar pruebas masivas contra Firebase de producción ni consumir nuestras cuotas reales sin autorización.
+
+Evaluar escenarios con:
+
+- 100 clientas registradas.
+- 1.000 clientas registradas.
+- 5.000 clientas registradas.
+- 10.000 clientas registradas.
+- 25.000 clientas registradas.
+- 50.000 clientas registradas.
+
+Simular separadamente:
+
+- 10 usuarios concurrentes.
+- 50 usuarios concurrentes.
+- 100 usuarios concurrentes.
+- 250 usuarios concurrentes.
+- 500 usuarios concurrentes.
+- 1.000 usuarios concurrentes.
+
+Evaluar:
+
+- Registro.
+- Inicio de sesión.
+- Consulta de saldo.
+- Navegación.
+- Búsqueda administrativa.
+- Registro de compras.
+- Canjes.
+- Referidos.
+- Acreditaciones a múltiples Besties.
+- Consultas de historial.
+- Cambios de configuración.
+
+Realizar pruebas de tráfico gradual y picos repentinos.
+
+Medir:
+
+- Tiempo de respuesta promedio.
+- Latencia p50, p95 y p99.
+- Tasa de errores.
+- Solicitudes por segundo.
+- CPU.
+- Memoria.
+- Consumo estimado de Firebase.
+- Capacidad de recuperación.
+- Operaciones duplicadas.
+- Integridad de saldos.
+
+Diferenciar claramente los resultados del emulador de la capacidad real de los servicios desplegados.
+
+Si no puedes ejecutar alguna prueba, prepara los scripts reproducibles e indica qué falta para ejecutarlos.
+
+No inventes resultados.
+
+## 25. Simulador de crecimiento y cuotas
+
+Crear una herramienta administrativa que permita simular:
+
+- Clientas registradas.
+- Clientas activas diariamente.
+- Sesiones por clienta.
+- Lecturas por sesión.
+- Escrituras por registro.
+- Compras diarias.
+- Canjes diarios.
+- Número promedio de Besties.
+- Escrituras por compra.
+- Notificaciones.
+- Correos enviados.
+- Consumo administrativo.
+- Crecimiento mensual.
+
+Mostrar:
+
+- Consumo estimado de lecturas.
+- Consumo estimado de escrituras.
+- Almacenamiento proyectado.
+- Transferencia estimada.
+- Capacidad diaria aproximada.
+- Margen disponible.
+- Servicio que se agotaría primero.
+- Riesgos previstos.
+
+Utilizar mediciones reales del código cuando estén disponibles.
+
+Permitir modificar los supuestos manualmente.
+
+Incluir escenarios conservadores, moderados y de crecimiento acelerado.
+
+Establecer como objetivo operativo utilizar normalmente menos del 70% de nuestras cuotas disponibles, reservando margen para picos de tráfico y operaciones administrativas.
+
+## 26. Preparar una futura ampliación de infraestructura
+
+No quiero que al alcanzar los límites gratuitos sea necesario reconstruir todo Dulzara Rewards.
+
+Preparar una arquitectura que permita, cuando sea necesario y previa autorización:
+
+- Ampliar el plan de Firebase.
+- Migrar el alojamiento.
+- Aumentar la capacidad del backend.
+- Incorporar colas gestionadas.
+- Introducir caché distribuida.
+- Ampliar el servicio de correo.
+- Mejorar la monitorización.
+- Implementar copias de seguridad gestionadas.
+
+Mantener las capas de acceso a datos, lógica comercial, autenticación e interfaz suficientemente desacopladas.
+
+No crear proyectos adicionales para evadir cuotas.
+
+No recomendar duplicar arbitrariamente bases de datos o fragmentar cuentas entre proyectos.
+
+No activar servicios pagados automáticamente.
+
+Preparar un plan de crecimiento indicando en qué momento sería necesario considerar una ampliación y qué costo aproximado tendría según el consumo previsto.
+
+Diferenciar alertas presupuestarias de límites efectivos de gasto.
+
+## 27. Recuperación, respaldos y despliegue
+
+Documentar y preparar procedimientos para:
+
+- Exportar información de manera segura.
+- Recuperar operaciones pendientes.
+- Reconciliar saldos.
+- Recuperar configuraciones anteriores.
+- Restaurar versiones de la aplicación.
+- Revertir despliegues defectuosos.
+- Conservar credenciales de forma segura.
+- Recuperarse ante incidentes.
+
+Antes de desplegar cambios:
+
+- Ejecutar compilación.
+- Verificar TypeScript.
+- Ejecutar pruebas.
+- Revisar dependencias.
+- Validar reglas de Firestore.
+- Verificar índices.
+- Comprobar compatibilidad con datos existentes.
+
+No modificar estructuras de producción de forma destructiva.
+
+Las migraciones deben ser compatibles, verificables y recuperables.
+
+No considerar una exportación CSV equivalente a una copia de seguridad completa de la infraestructura.
+
+## 28. Informe final obligatorio
+
+Implementa directamente todas las optimizaciones viables dentro de la infraestructura actual.
+
+No te limites a redactar recomendaciones.
+
+Al finalizar, entrega un informe que incluya:
+
+1. Infraestructura actual y límites reales.
+2. Problemas de escalabilidad encontrados.
+3. Optimizaciones implementadas.
+4. Consumo estimado antes y después de los cambios.
+5. Lecturas y escrituras estimadas por registro.
+6. Lecturas estimadas por sesión.
+7. Consumo generado por una compra ordinaria.
+8. Consumo generado por compras con múltiples Besties.
+9. Capacidad diaria estimada con 1.000, 5.000 y 10.000 clientas activas.
+10. Capacidad de almacenamiento proyectada.
+11. Resultados de pruebas de carga.
+12. Riesgos que todavía permanecen.
+13. Configuraciones manuales pendientes.
+14. Límites que no pueden resolverse mediante programación.
+15. Alternativas de ampliación futura.
+16. Costos potenciales.
+17. Estado real de preparación para producción.
+
+Presenta una tabla final con cada recurso, límite disponible, consumo actual o estimado, porcentaje utilizado, riesgo y solución.
+
+Conserva todas las funcionalidades existentes y evita contradicciones entre configuraciones, cálculos, textos, términos y condiciones.
+
+Si encuentras mejoras adicionales de rendimiento, seguridad, disponibilidad o eficiencia que no haya solicitado expresamente, impleméntalas cuando sean justificadas, compatibles y no generen costos adicionales ni comprometan datos.
+
+No afirmes que la plataforma soporta miles de usuarios simultáneos sin pruebas que respalden esa conclusión.
+
+Mi objetivo es mantener Dulzara Rewards rápido, estable, seguro, económicamente eficiente y preparado para crecer durante los próximos años, sin que las clientas experimenten errores innecesarios, registros fallidos o pantallas en blanco.

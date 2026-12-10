@@ -14,7 +14,10 @@ import {
 } from 'lucide-react';
 import { formatFriendlyFirebaseError } from '../../lib/firebase';
 import { fetchActiveBestieConnectionsForUser } from '../../services/bestiesService';
-import { creditPurchaseTransaction } from '../../services/operationsService';
+import {
+  checkOrderIdempotencyByInvoice,
+  creditPurchaseTransaction,
+} from '../../services/operationsService';
 import {
   AdminMemberBundle,
   BestieConnectionRecord,
@@ -92,6 +95,11 @@ export function AdminCreditPointsView({
   const [copiedSummary, setCopiedSummary] = useState(false);
   const [buyerActiveBesties, setBuyerActiveBesties] = useState<BestieConnectionRecord[]>([]);
   const [loadingBuyerBesties, setLoadingBuyerBesties] = useState(false);
+  const [checkingInvoice, setCheckingInvoice] = useState(false);
+  const [invoiceCheckStatus, setInvoiceCheckStatus] = useState<{
+    tone: 'ok' | 'exists' | 'error';
+    message: string;
+  } | null>(null);
 
   const invoiceInputRef = useRef<HTMLInputElement | null>(null);
   const idempotencyKeyRef = useRef<string>(createIdempotencyKey());
@@ -269,15 +277,21 @@ export function AdminCreditPointsView({
         copValuePerPoint: settings.copValuePerPoint,
       });
 
+      const pendingJobPart =
+        res.bestiePendingCount && res.bestiePendingCount > 0
+          ? ` Quedan ${res.bestiePendingCount} Besties en cola segura (${res.bestieJobId}); puedes reanudarlas desde Sistema y rendimiento.`
+          : '';
+
       const creditedInfo: LastCreditedSummary = {
         memberName: selectedBundle.profile.displayName,
         memberWhatsapp: selectedBundle.profile.whatsapp,
         invoiceDisplayId: res.plan.invoiceDisplayId,
         summaryText,
-        headline: `Factura #${res.plan.invoiceDisplayId} acreditada: +${res.plan.totalPointsToBuyer} DulziPoints (${formatCop(res.plan.totalCopValueToBuyer, true)}) para ${selectedBundle.profile.displayName}${refPart}${bestiePart}.`,
+        headline: `Factura #${res.plan.invoiceDisplayId} acreditada: +${res.plan.totalPointsToBuyer} DulziPoints (${formatCop(res.plan.totalCopValueToBuyer, true)}) para ${selectedBundle.profile.displayName}${refPart}${bestiePart}.${pendingJobPart}`,
       };
 
       setLastCredited(creditedInfo);
+      setInvoiceCheckStatus(null);
       setInvoiceNumber('');
       setEligibleAmountStr('');
       setReferralCodeOverride('');
@@ -447,22 +461,77 @@ export function AdminCreditPointsView({
           {/* 2. Invoice + Eligible Subtotal */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label
-                htmlFor="credit-invoice"
-                className="block text-sm font-bold text-[#3A1B12] mb-1.5"
-              >
-                2. Número único de factura o pedido
-              </label>
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <label
+                  htmlFor="credit-invoice"
+                  className="block text-sm font-bold text-[#3A1B12]"
+                >
+                  2. Número único de factura o pedido
+                </label>
+                <button
+                  type="button"
+                  disabled={checkingInvoice || invoiceNumber.trim().length < 2}
+                  onClick={async () => {
+                    setCheckingInvoice(true);
+                    setInvoiceCheckStatus(null);
+                    try {
+                      const check = await checkOrderIdempotencyByInvoice(invoiceNumber);
+                      if (!check.valid) {
+                        setInvoiceCheckStatus({
+                          tone: 'error',
+                          message: 'Ingresa al menos 2 caracteres alfanuméricos para verificar.',
+                        });
+                      } else if (check.exists && check.order) {
+                        setInvoiceCheckStatus({
+                          tone: 'exists',
+                          message: `La factura #${check.displayInvoiceId} ya fue registrada (${formatCop(check.order.eligibleSubtotalCop, true)}, estado: ${check.order.paymentStatus}). No la vuelvas a enviar.`,
+                        });
+                      } else {
+                        setInvoiceCheckStatus({
+                          tone: 'ok',
+                          message: `Factura #${check.displayInvoiceId} disponible para acreditar.`,
+                        });
+                      }
+                    } catch (err) {
+                      setInvoiceCheckStatus({
+                        tone: 'error',
+                        message: formatFriendlyFirebaseError(err),
+                      });
+                    } finally {
+                      setCheckingInvoice(false);
+                    }
+                  }}
+                  className="text-[11px] font-semibold text-[#A43868] hover:underline disabled:opacity-40 cursor-pointer"
+                >
+                  {checkingInvoice ? 'Verificando...' : 'Verificar si ya existe'}
+                </button>
+              </div>
               <input
                 ref={invoiceInputRef}
                 id="credit-invoice"
                 type="text"
                 required
                 value={invoiceNumber}
-                onChange={(e) => setInvoiceNumber(e.target.value.toUpperCase())}
+                onChange={(e) => {
+                  setInvoiceNumber(e.target.value.toUpperCase());
+                  setInvoiceCheckStatus(null);
+                }}
                 placeholder="Ej. FAC-1045"
                 className="w-full px-4 py-2.5 rounded-2xl border border-[#ECDBD2] bg-[#FFFBF8] text-sm font-mono text-[#3A1B12] focus:outline-none focus:border-[#C8437B] focus:bg-white"
               />
+              {invoiceCheckStatus && (
+                <p
+                  className={`text-[11px] font-semibold mt-1.5 ${
+                    invoiceCheckStatus.tone === 'ok'
+                      ? 'text-[#1E754B]'
+                      : invoiceCheckStatus.tone === 'exists'
+                        ? 'text-[#8A2E14]'
+                        : 'text-[#A43868]'
+                  }`}
+                >
+                  {invoiceCheckStatus.message}
+                </p>
+              )}
             </div>
 
             <div>

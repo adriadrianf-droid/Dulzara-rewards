@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { sendEmailVerification } from 'firebase/auth';
 import { DocumentData, QueryDocumentSnapshot } from 'firebase/firestore';
@@ -30,23 +30,13 @@ import {
   X,
 } from 'lucide-react';
 import { BrandMark } from '../components/BrandMark';
-import { AdminBestiesView } from '../components/admin/AdminBestiesView';
-import { AdminCampaignsCrmView } from '../components/admin/AdminCampaignsCrmView';
+import { ModuleErrorBoundary } from '../components/ErrorBoundary';
 import { AdminCommandSearch } from '../components/admin/AdminCommandSearch';
-import {
-  AdminCommunicationsView,
-  CommunicationInitialDraft,
-} from '../components/admin/AdminCommunicationsView';
-import { AdminCreditPointsView } from '../components/admin/AdminCreditPointsView';
+import type { CommunicationInitialDraft } from '../components/admin/AdminCommunicationsView';
 import { AdminDirectRedeemModal } from '../components/admin/AdminDirectRedeemModal';
 import { AdminMemberDetailModal } from '../components/admin/AdminMemberDetailModal';
 import { AdminPointsEditorModal } from '../components/admin/AdminPointsEditorModal';
-import { AdminRedeemView } from '../components/admin/AdminRedeemView';
-import { AdminSecurityCenterView } from '../components/admin/AdminSecurityCenterView';
-import { AdminSettingsCenterView } from '../components/admin/AdminSettingsCenterView';
 import { AdminSmartDashboard } from '../components/admin/AdminSmartDashboard';
-import { AdminStatsView } from '../components/admin/AdminStatsView';
-import { AdminTasksCenterView } from '../components/admin/AdminTasksCenterView';
 import { useAuth } from '../context/AuthContext';
 import {
   FIREBASE_RUNTIME_INFO,
@@ -57,6 +47,12 @@ import {
   AdminBestiesOverview,
   fetchAdminBestiesOverview,
 } from '../services/bestiesService';
+import {
+  AUTH_COOLDOWN_MS,
+  getRemainingCooldownSeconds,
+  recordAuthThrottleAttempt,
+} from '../utils/authThrottle';
+
 import {
   AdminCountsSummary,
   fetchAdminAuditLogsPage,
@@ -96,6 +92,62 @@ import {
   SmartCrmGroupId,
 } from '../utils/securityGuard';
 
+// Lazy-loaded heavy admin modules so initial bundle stays small and resilient
+const AdminBestiesView = lazy(() =>
+  import('../components/admin/AdminBestiesView').then((m) => ({ default: m.AdminBestiesView }))
+);
+const AdminCampaignsCrmView = lazy(() =>
+  import('../components/admin/AdminCampaignsCrmView').then((m) => ({
+    default: m.AdminCampaignsCrmView,
+  }))
+);
+const AdminCommunicationsView = lazy(() =>
+  import('../components/admin/AdminCommunicationsView').then((m) => ({
+    default: m.AdminCommunicationsView,
+  }))
+);
+const AdminCreditPointsView = lazy(() =>
+  import('../components/admin/AdminCreditPointsView').then((m) => ({
+    default: m.AdminCreditPointsView,
+  }))
+);
+const AdminRedeemView = lazy(() =>
+  import('../components/admin/AdminRedeemView').then((m) => ({ default: m.AdminRedeemView }))
+);
+const AdminSecurityCenterView = lazy(() =>
+  import('../components/admin/AdminSecurityCenterView').then((m) => ({
+    default: m.AdminSecurityCenterView,
+  }))
+);
+const AdminSettingsCenterView = lazy(() =>
+  import('../components/admin/AdminSettingsCenterView').then((m) => ({
+    default: m.AdminSettingsCenterView,
+  }))
+);
+const AdminStatsView = lazy(() =>
+  import('../components/admin/AdminStatsView').then((m) => ({ default: m.AdminStatsView }))
+);
+const AdminTasksCenterView = lazy(() =>
+  import('../components/admin/AdminTasksCenterView').then((m) => ({
+    default: m.AdminTasksCenterView,
+  }))
+);
+const AdminSystemHealthView = lazy(() =>
+  import('../components/admin/AdminSystemHealthView').then((m) => ({
+    default: m.AdminSystemHealthView,
+  }))
+);
+
+function AdminModuleFallback() {
+  return (
+    <div className="space-y-4 py-4">
+      <div className="h-8 w-56 rounded-2xl bg-[#F5EDE8] animate-pulse" />
+      <div className="h-44 rounded-[24px] bg-white border border-[#F1E3DC] animate-pulse" />
+      <div className="h-36 rounded-[24px] bg-white border border-[#F1E3DC] animate-pulse" />
+    </div>
+  );
+}
+
 type AdminModuleId =
   | 'inicio'
   | 'acreditar'
@@ -109,6 +161,7 @@ type AdminModuleId =
   | 'comunicaciones'
   | 'estadisticas'
   | 'seguridad'
+  | 'sistema'
   | 'configuracion';
 
 interface AdminNavItem {
@@ -138,6 +191,7 @@ const ADMIN_NAV: AdminNavItem[] = [
   { id: 'campanas', label: 'Recompra y CRM', group: 'Crecimiento', icon: Megaphone },
   { id: 'estadisticas', label: 'Estadísticas', group: 'Crecimiento', icon: BarChart3 },
   { id: 'seguridad', label: 'Seguridad y control', group: 'Control y seguridad', icon: ShieldCheck },
+  { id: 'sistema', label: 'Sistema y rendimiento', group: 'Control y seguridad', icon: Activity },
   { id: 'configuracion', label: 'Configuración', group: 'Control y seguridad', icon: Settings },
 ];
 
@@ -165,6 +219,7 @@ export function AdminPanel() {
 
   const [verificationNotice, setVerificationNotice] = useState('');
   const [sendingVerification, setSendingVerification] = useState(false);
+  const [verificationCooldown, setVerificationCooldown] = useState(0);
 
   const [activeModule, setActiveModule] = useState<AdminModuleId>('inicio');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -203,6 +258,7 @@ export function AdminPanel() {
   const [membersHasMore, setMembersHasMore] = useState(false);
   const [membersLoaded, setMembersLoaded] = useState(false);
   const [memberSearch, setMemberSearch] = useState('');
+  const [debouncedMemberSearch, setDebouncedMemberSearch] = useState('');
 
   const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [ordersCursor, setOrdersCursor] = useState<QueryDocumentSnapshot<DocumentData> | null>(
@@ -211,6 +267,7 @@ export function AdminPanel() {
   const [ordersHasMore, setOrdersHasMore] = useState(false);
   const [ordersLoaded, setOrdersLoaded] = useState(false);
   const [orderSearch, setOrderSearch] = useState('');
+  const [debouncedOrderSearch, setDebouncedOrderSearch] = useState('');
 
   const [referrals, setReferrals] = useState<ReferralRecord[]>([]);
   const [referralsCursor, setReferralsCursor] =
@@ -314,12 +371,33 @@ export function AdminPanel() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isAdmin, commandSearchOpen, directRedeemTarget, pointsEditorTarget, selectedDetailUid]);
 
+  useEffect(() => {
+    const id = window.setTimeout(() => setDebouncedMemberSearch(memberSearch), 200);
+    return () => window.clearTimeout(id);
+  }, [memberSearch]);
+
+  useEffect(() => {
+    const id = window.setTimeout(() => setDebouncedOrderSearch(orderSearch), 200);
+    return () => window.clearTimeout(id);
+  }, [orderSearch]);
+
+  useEffect(() => {
+    if (verificationCooldown <= 0) return;
+    const id = window.setInterval(() => {
+      setVerificationCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [verificationCooldown]);
+
   const loadMembers = useCallback(
     async (cursor?: QueryDocumentSnapshot<DocumentData> | null) => {
       setModuleLoading(true);
       setModuleError('');
       try {
-        const res = await fetchAdminMembersWithAccountsPage(30, cursor);
+        // Optimized: 20 members/page without N+1 bestieProfiles reads (~41 reads vs 91 reads previously)
+        const res = await fetchAdminMembersWithAccountsPage(20, cursor, {
+          includeBestieProfiles: false,
+        });
         setMembers((prev) => (cursor ? [...prev, ...res.items] : res.items));
         setMembersCursor(res.lastCursor);
         setMembersHasMore(res.hasMore);
@@ -470,7 +548,8 @@ export function AdminPanel() {
     bestiesLoaded,
   ]);
 
-  // Lazy-load each module only when accessed to protect Firebase Spark quotas
+  // Strictly lazy-load each module only when accessed to protect Firebase free-tier quotas.
+  // Admin Home ('inicio') only fetches compact KPI counts + daily analytics + 1 page of 20 members (~75 reads vs ~288 previously).
   useEffect(() => {
     if (!authReady || !user || !isAdmin) return;
     setModuleError('');
@@ -492,8 +571,7 @@ export function AdminPanel() {
     }
 
     if (
-      (activeModule === 'inicio' ||
-        activeModule === 'acreditar' ||
+      (activeModule === 'acreditar' ||
         activeModule === 'referidos' ||
         activeModule === 'tareas' ||
         activeModule === 'seguridad') &&
@@ -503,8 +581,7 @@ export function AdminPanel() {
     }
 
     if (
-      (activeModule === 'inicio' ||
-        activeModule === 'canjes' ||
+      (activeModule === 'canjes' ||
         activeModule === 'tareas' ||
         activeModule === 'seguridad') &&
       !redemptionsLoaded
@@ -526,15 +603,18 @@ export function AdminPanel() {
       void loadBestiesOverview();
     }
 
-    if ((activeModule === 'inicio' || activeModule === 'estadisticas') && !analyticsLoaded) {
+    if (
+      (activeModule === 'inicio' || activeModule === 'estadisticas' || activeModule === 'sistema') &&
+      !analyticsLoaded
+    ) {
       void loadStats();
     }
 
-    if ((activeModule === 'inicio' || activeModule === 'configuracion') && !auditLoaded) {
+    if (activeModule === 'configuracion' && !auditLoaded) {
       void loadAuditLogs(null);
     }
 
-    if ((activeModule === 'inicio' || activeModule === 'tareas') && !tasksMetaLoaded) {
+    if (activeModule === 'tareas' && !tasksMetaLoaded) {
       void loadResolvedTasks();
     }
   }, [
@@ -575,12 +655,12 @@ export function AdminPanel() {
   );
 
   const filteredMembers = useMemo(
-    () => searchMemberBundles(members, memberSearch),
-    [members, memberSearch]
+    () => searchMemberBundles(members, debouncedMemberSearch),
+    [members, debouncedMemberSearch]
   );
 
   const filteredOrders = useMemo(() => {
-    const q = orderSearch.trim().toLowerCase();
+    const q = debouncedOrderSearch.trim().toLowerCase();
     if (!q) return orders;
     return orders.filter(
       (o) =>
@@ -588,7 +668,7 @@ export function AdminPanel() {
         o.userId.toLowerCase().includes(q) ||
         (o.orderDate || '').toLowerCase().includes(q)
     );
-  }, [orders, orderSearch]);
+  }, [orders, debouncedOrderSearch]);
 
   const eligibleForReferralLink = useMemo(() => {
     const matching = searchMemberBundles(members, refMemberSearch);
@@ -621,10 +701,21 @@ export function AdminPanel() {
     const needsEmailVerification = !user.emailVerified;
 
     const handleResendVerification = async () => {
+      const remaining = getRemainingCooldownSeconds(
+        'verify_email',
+        user.email || user.uid
+      );
+      if (remaining > 0) {
+        setVerificationCooldown(remaining);
+        setVerificationNotice(`Espera ${remaining} s antes de reenviar otro correo de verificación.`);
+        return;
+      }
       setSendingVerification(true);
       setVerificationNotice('');
       try {
         await sendEmailVerification(user);
+        recordAuthThrottleAttempt('verify_email', user.email || user.uid);
+        setVerificationCooldown(Math.ceil(AUTH_COOLDOWN_MS.verify_email / 1000));
         setVerificationNotice(
           'Te enviamos un correo de verificación. Ábrelo, confirma tu dirección y luego toca "Ya verifiqué mi correo".'
         );
@@ -672,11 +763,15 @@ export function AdminPanel() {
               <>
                 <button
                   type="button"
-                  disabled={sendingVerification}
+                  disabled={sendingVerification || verificationCooldown > 0}
                   onClick={() => void handleResendVerification()}
                   className="dulzara-btn-berry px-5 py-2.5 rounded-full text-sm font-semibold disabled:opacity-60 cursor-pointer"
                 >
-                  {sendingVerification ? 'Enviando...' : 'Reenviar correo de verificación'}
+                  {sendingVerification
+                    ? 'Enviando...'
+                    : verificationCooldown > 0
+                      ? `Reenviar en ${verificationCooldown} s`
+                      : 'Reenviar correo de verificación'}
                 </button>
                 <button
                   type="button"
@@ -1078,19 +1173,23 @@ export function AdminPanel() {
 
             {/* 1. ACREDITAR PUNTOS */}
             {activeModule === 'acreditar' && (
-              <AdminCreditPointsView
-                members={members}
-                referrals={referrals}
-                settings={settings}
-                actorUid={user.uid}
-                actorEmail={user.email || 'admin'}
-                preselectedMemberUid={preselectedCreditUid}
-                onClearPreselected={() => setPreselectedCreditUid(null)}
-                onCredited={async () => {
-                  showToast('Compra validada y puntos acreditados automáticamente.');
-                  await refreshOperationalData();
-                }}
-              />
+              <ModuleErrorBoundary moduleName="Acreditar puntos">
+                <Suspense fallback={<AdminModuleFallback />}>
+                  <AdminCreditPointsView
+                    members={members}
+                    referrals={referrals}
+                    settings={settings}
+                    actorUid={user.uid}
+                    actorEmail={user.email || 'admin'}
+                    preselectedMemberUid={preselectedCreditUid}
+                    onClearPreselected={() => setPreselectedCreditUid(null)}
+                    onCredited={async () => {
+                      showToast('Compra validada y puntos acreditados automáticamente.');
+                      await refreshOperationalData();
+                    }}
+                  />
+                </Suspense>
+              </ModuleErrorBoundary>
             )}
 
             {/* 2. DIRECTORIO INTERACTIVO DE CLIENTAS */}
@@ -1238,52 +1337,64 @@ export function AdminPanel() {
 
             {/* 3. VALIDAR CANJE */}
             {activeModule === 'canjes' && (
-              <AdminRedeemView
-                recentRedemptions={redemptions}
-                settings={settings}
-                actorUid={user.uid}
-                actorEmail={user.email || 'admin'}
-                initialCode={initialRedeemCode}
-                onClearInitialCode={() => setInitialRedeemCode(null)}
-                onUpdated={async () => {
-                  showToast('Estado de canje actualizado y auditado.');
-                  await refreshOperationalData();
-                }}
-              />
+              <ModuleErrorBoundary moduleName="Validar canje">
+                <Suspense fallback={<AdminModuleFallback />}>
+                  <AdminRedeemView
+                    recentRedemptions={redemptions}
+                    settings={settings}
+                    actorUid={user.uid}
+                    actorEmail={user.email || 'admin'}
+                    initialCode={initialRedeemCode}
+                    onClearInitialCode={() => setInitialRedeemCode(null)}
+                    onUpdated={async () => {
+                      showToast('Estado de canje actualizado y auditado.');
+                      await refreshOperationalData();
+                    }}
+                  />
+                </Suspense>
+              </ModuleErrorBoundary>
             )}
 
             {/* 4. CENTRO DE TAREAS Y ALERTAS */}
             {activeModule === 'tareas' && (
-              <AdminTasksCenterView
-                tasks={operationalTasks}
-                adminRole={adminRole}
-                actorUid={user.uid}
-                actorEmail={user.email || 'admin'}
-                onExecuteTask={handleExecuteTask}
-                onTaskResolved={(key) => {
-                  setResolvedTaskKeys((prev) => new Set([...prev, key]));
-                  showToast('Tarea operativa resuelta y registrada en auditoría.');
-                }}
-              />
+              <ModuleErrorBoundary moduleName="Tareas y alertas">
+                <Suspense fallback={<AdminModuleFallback />}>
+                  <AdminTasksCenterView
+                    tasks={operationalTasks}
+                    adminRole={adminRole}
+                    actorUid={user.uid}
+                    actorEmail={user.email || 'admin'}
+                    onExecuteTask={handleExecuteTask}
+                    onTaskResolved={(key) => {
+                      setResolvedTaskKeys((prev) => new Set([...prev, key]));
+                      showToast('Tarea operativa resuelta y registrada en auditoría.');
+                    }}
+                  />
+                </Suspense>
+              </ModuleErrorBoundary>
             )}
 
             {/* 5. DULZARA BESTIES */}
             {activeModule === 'besties' && (
-              <AdminBestiesView
-                overview={bestiesOverview}
-                loading={moduleLoading}
-                settings={settings}
-                actorUid={user.uid}
-                actorEmail={user.email || 'admin'}
-                onOpenMember={(uid) => setSelectedDetailUid(uid)}
-                onOpenGlobalSettings={() => setActiveModule('configuracion')}
-                onSettingsSaved={async () => {
-                  await refreshSettings();
-                  setAuditLoaded(false);
-                  showToast('Reglas de Dulzara Besties actualizadas.');
-                }}
-                onRefresh={loadBestiesOverview}
-              />
+              <ModuleErrorBoundary moduleName="Dulzara Besties">
+                <Suspense fallback={<AdminModuleFallback />}>
+                  <AdminBestiesView
+                    overview={bestiesOverview}
+                    loading={moduleLoading}
+                    settings={settings}
+                    actorUid={user.uid}
+                    actorEmail={user.email || 'admin'}
+                    onOpenMember={(uid) => setSelectedDetailUid(uid)}
+                    onOpenGlobalSettings={() => setActiveModule('configuracion')}
+                    onSettingsSaved={async () => {
+                      await refreshSettings(true);
+                      setAuditLoaded(false);
+                      showToast('Reglas de Dulzara Besties actualizadas.');
+                    }}
+                    onRefresh={loadBestiesOverview}
+                  />
+                </Suspense>
+              </ModuleErrorBoundary>
             )}
 
             {/* 6. REGISTRAR REFERIDO */}
@@ -1641,110 +1752,151 @@ export function AdminPanel() {
 
             {/* 8. CENTRO DE COMUNICACIONES */}
             {activeModule === 'comunicaciones' && (
-              <AdminCommunicationsView
-                members={members}
-                settings={settings}
-                actorUid={user.uid}
-                actorEmail={user.email || 'admin'}
-                canSend={canSendCommunications}
-                initialDraft={commInitialDraft}
-                onClearInitialDraft={() => setCommInitialDraft(null)}
-                onToast={showToast}
-              />
+              <ModuleErrorBoundary moduleName="Comunicaciones">
+                <Suspense fallback={<AdminModuleFallback />}>
+                  <AdminCommunicationsView
+                    members={members}
+                    settings={settings}
+                    actorUid={user.uid}
+                    actorEmail={user.email || 'admin'}
+                    canSend={canSendCommunications}
+                    initialDraft={commInitialDraft}
+                    onClearInitialDraft={() => setCommInitialDraft(null)}
+                    onToast={showToast}
+                  />
+                </Suspense>
+              </ModuleErrorBoundary>
             )}
 
             {/* 8B. RECOMPRA Y CRM */}
             {activeModule === 'campanas' && (
-              <AdminCampaignsCrmView
-                members={members}
-                settings={settings}
-                initialGroup={initialCrmGroup}
-                onOpenMember={(uid) => setSelectedDetailUid(uid)}
-              />
+              <ModuleErrorBoundary moduleName="Recompra y CRM">
+                <Suspense fallback={<AdminModuleFallback />}>
+                  <AdminCampaignsCrmView
+                    members={members}
+                    settings={settings}
+                    initialGroup={initialCrmGroup}
+                    onOpenMember={(uid) => setSelectedDetailUid(uid)}
+                  />
+                </Suspense>
+              </ModuleErrorBoundary>
             )}
 
             {/* 9. ESTADÍSTICAS */}
             {activeModule === 'estadisticas' && (
-              <div className="space-y-6">
-                <AdminStatsView
-                  counts={counts}
-                  members={members}
-                  dailyRecords={dailyAnalytics}
-                  settings={settings}
-                  bestiesOverview={bestiesOverview}
-                />
+              <ModuleErrorBoundary moduleName="Estadísticas">
+                <Suspense fallback={<AdminModuleFallback />}>
+                  <div className="space-y-6">
+                    <AdminStatsView
+                      counts={counts}
+                      members={members}
+                      dailyRecords={dailyAnalytics}
+                      settings={settings}
+                      bestiesOverview={bestiesOverview}
+                    />
 
-                <div className="bg-white border border-[#F1E3DC] rounded-[24px] p-5 sm:p-6 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-2">
-                      <Activity className="w-4 h-4 text-[#C8437B]" aria-hidden="true" />
-                      <h2 className="font-display text-lg font-semibold text-[#3A1B12]">
-                        Infraestructura independiente de Dulzara Rewards
-                      </h2>
+                    <div className="bg-white border border-[#F1E3DC] rounded-[24px] p-5 sm:p-6 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex items-center gap-2">
+                          <Activity className="w-4 h-4 text-[#C8437B]" aria-hidden="true" />
+                          <h2 className="font-display text-lg font-semibold text-[#3A1B12]">
+                            Infraestructura independiente de Dulzara Rewards
+                          </h2>
+                        </div>
+                        <a
+                          href={consoleQuotaUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#A43868] hover:underline"
+                        >
+                          Ver cuota gratuita en Firebase Console
+                          <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                        </a>
+                      </div>
+                      <p className="text-xs text-[#765A51] leading-relaxed">
+                        Dulzara Rewards funciona totalmente separado de Dulzara Store ({settings.storeUrl}) usando su propio proyecto Firebase ({FIREBASE_RUNTIME_INFO.projectId}) con consultas selectivas y lecturas paginadas para proteger la cuota gratuita.
+                      </p>
                     </div>
-                    <a
-                      href={consoleQuotaUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#A43868] hover:underline"
-                    >
-                      Ver cuota gratuita en Firebase Console
-                      <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
-                    </a>
                   </div>
-                  <p className="text-xs text-[#765A51] leading-relaxed">
-                    Dulzara Rewards funciona totalmente separado de Dulzara Store ({settings.storeUrl}) usando su propio proyecto Firebase ({FIREBASE_RUNTIME_INFO.projectId}) con consultas selectivas y lecturas paginadas para proteger la cuota gratuita.
-                  </p>
-                </div>
-              </div>
+                </Suspense>
+              </ModuleErrorBoundary>
             )}
 
             {/* 10. CENTRO DE SEGURIDAD, RBAC, EMERGENCIA Y EXPORTACIONES */}
             {activeModule === 'seguridad' && (
-              <AdminSecurityCenterView
-                adminRole={adminRole}
-                actorUid={user.uid}
-                actorEmail={user.email || 'admin'}
-                settings={settings}
-                members={members}
-                orders={orders}
-                redemptions={redemptions}
-                referrals={referrals}
-                bestiesOverview={bestiesOverview}
-                onSettingsSaved={async () => {
-                  await refreshSettings();
-                  setAuditLoaded(false);
-                  showToast('Controles de seguridad actualizados.');
-                }}
-              />
+              <ModuleErrorBoundary moduleName="Seguridad y control">
+                <Suspense fallback={<AdminModuleFallback />}>
+                  <AdminSecurityCenterView
+                    adminRole={adminRole}
+                    actorUid={user.uid}
+                    actorEmail={user.email || 'admin'}
+                    settings={settings}
+                    members={members}
+                    orders={orders}
+                    redemptions={redemptions}
+                    referrals={referrals}
+                    bestiesOverview={bestiesOverview}
+                    onSettingsSaved={async () => {
+                      await refreshSettings(true);
+                      setAuditLoaded(false);
+                      showToast('Controles de seguridad actualizados.');
+                    }}
+                  />
+                </Suspense>
+              </ModuleErrorBoundary>
+            )}
+
+            {/* 10B. SISTEMA, CAPACIDAD, CUOTAS Y RENDIMIENTO */}
+            {activeModule === 'sistema' && (
+              <ModuleErrorBoundary moduleName="Sistema y rendimiento">
+                <Suspense fallback={<AdminModuleFallback />}>
+                  <AdminSystemHealthView
+                    settings={settings}
+                    counts={counts}
+                    canEditSettings={canEditSettings}
+                    actorUid={user.uid}
+                    actorEmail={user.email || 'admin'}
+                    onSettingsUpdated={async (summary) => {
+                      await refreshSettings(true);
+                      setAuditLoaded(false);
+                      showToast(summary);
+                    }}
+                    onOpenSecurityExports={() => setActiveModule('seguridad')}
+                  />
+                </Suspense>
+              </ModuleErrorBoundary>
             )}
 
             {/* 11. CONFIGURACIÓN GLOBAL DINÁMICA Y AUDITORÍA */}
             {activeModule === 'configuracion' && (
-              <AdminSettingsCenterView
-                settings={settings}
-                members={members}
-                canEditSettings={canEditSettings}
-                canSendCommunications={canSendCommunications}
-                adminRole={adminRole}
-                actorUid={user.uid}
-                actorEmail={user.email || 'admin'}
-                auditLogs={auditLogs}
-                auditHasMore={auditHasMore}
-                moduleLoading={moduleLoading}
-                onLoadMoreAudit={() => void loadAuditLogs(auditCursor)}
-                onRefreshAudit={() => void loadAuditLogs(null)}
-                onOpenCommunications={() => setActiveModule('comunicaciones')}
-                onPrepareCommunicationFromSettings={(draft) => {
-                  setCommInitialDraft(draft);
-                  setActiveModule('comunicaciones');
-                }}
-                onSettingsUpdated={async (summary) => {
-                  await refreshSettings();
-                  setAuditLoaded(false);
-                  showToast(summary);
-                }}
-              />
+              <ModuleErrorBoundary moduleName="Configuración">
+                <Suspense fallback={<AdminModuleFallback />}>
+                  <AdminSettingsCenterView
+                    settings={settings}
+                    members={members}
+                    canEditSettings={canEditSettings}
+                    canSendCommunications={canSendCommunications}
+                    adminRole={adminRole}
+                    actorUid={user.uid}
+                    actorEmail={user.email || 'admin'}
+                    auditLogs={auditLogs}
+                    auditHasMore={auditHasMore}
+                    moduleLoading={moduleLoading}
+                    onLoadMoreAudit={() => void loadAuditLogs(auditCursor)}
+                    onRefreshAudit={() => void loadAuditLogs(null)}
+                    onOpenCommunications={() => setActiveModule('comunicaciones')}
+                    onPrepareCommunicationFromSettings={(draft) => {
+                      setCommInitialDraft(draft);
+                      setActiveModule('comunicaciones');
+                    }}
+                    onSettingsUpdated={async (summary) => {
+                      await refreshSettings(true);
+                      setAuditLoaded(false);
+                      showToast(summary);
+                    }}
+                  />
+                </Suspense>
+              </ModuleErrorBoundary>
             )}
           </div>
         </main>

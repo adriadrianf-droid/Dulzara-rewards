@@ -460,6 +460,11 @@ service cloud.firestore {
         && isOptionalString(data, 'bestiesHeadline', 140)
         && isOptionalString(data, 'publicAnnouncementText', 220)
         && (!('publicAnnouncementActive' in data) || data.publicAnnouncementActive is bool)
+        && (!('operationalMode' in data) || data.operationalMode in ['normal', 'optimized', 'high_capacity', 'emergency'])
+        && (!('capacityAlertTrackingPct' in data) || (data.capacityAlertTrackingPct is int && data.capacityAlertTrackingPct >= 20 && data.capacityAlertTrackingPct <= 95))
+        && (!('capacityAlertWarningPct' in data) || (data.capacityAlertWarningPct is int && data.capacityAlertWarningPct >= 30 && data.capacityAlertWarningPct <= 98))
+        && (!('capacityAlertRiskPct' in data) || (data.capacityAlertRiskPct is int && data.capacityAlertRiskPct >= 40 && data.capacityAlertRiskPct <= 99))
+        && (!('capacityAlertCriticalPct' in data) || (data.capacityAlertCriticalPct is int && data.capacityAlertCriticalPct >= 50 && data.capacityAlertCriticalPct <= 100))
         && (!('maintenanceMode' in data) || data.maintenanceMode is bool)
         && (!('pauseRegistrations' in data) || data.pauseRegistrations is bool)
         && (!('pausePointCredits' in data) || data.pausePointCredits is bool)
@@ -513,6 +518,8 @@ service cloud.firestore {
           'minProfitMarginPercent', 'termsVersion', 'requireTermsReacceptance',
           'emailSenderName', 'emailReplyTo', 'emailFooterNote', 'defaultAnnouncementOnSettingsSave',
           'heroHeadline', 'heroSubheadline', 'bestiesHeadline', 'publicAnnouncementText', 'publicAnnouncementActive',
+          'operationalMode', 'capacityAlertTrackingPct', 'capacityAlertWarningPct',
+          'capacityAlertRiskPct', 'capacityAlertCriticalPct',
           'maintenanceMode', 'pauseRegistrations', 'pausePointCredits', 'pauseRedemptions',
           'pauseBestiesLinks', 'pauseReferrals', 'pauseCampaigns',
           'highAdjustmentThresholdPoints', 'redemptionReversalPolicy',
@@ -795,6 +802,48 @@ service cloud.firestore {
         && isValidId(data.actorUid)
         && isNonEmptyString(data.actorEmail, 5, 180)
         && data.createdAt is timestamp;
+    }
+
+    function isValidBestieRewardJob(data) {
+      return data.keys().hasAll([
+          'orderId', 'externalOrderId', 'buyerUserId', 'buyerDisplayName',
+          'eligibleSubtotalCop', 'monthKey', 'settingsVersion', 'copValuePerPointSnapshot',
+          'orderBudgetCopSnapshot', 'proportionalCapApplied', 'status',
+          'totalRecipients', 'processedCount', 'totalPlannedPoints', 'processedPoints',
+          'recipients', 'processedRecipientIds', 'failedRecipientIds',
+          'createdByUid', 'createdByEmail', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'orderId', 'externalOrderId', 'buyerUserId', 'buyerDisplayName',
+          'eligibleSubtotalCop', 'monthKey', 'settingsVersion', 'copValuePerPointSnapshot',
+          'orderBudgetCopSnapshot', 'proportionalCapApplied', 'status',
+          'totalRecipients', 'processedCount', 'totalPlannedPoints', 'processedPoints',
+          'recipients', 'processedRecipientIds', 'failedRecipientIds', 'lastError',
+          'createdByUid', 'createdByEmail', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.orderId)
+        && isNonEmptyString(data.externalOrderId, 2, 80)
+        && isValidId(data.buyerUserId)
+        && isNonEmptyString(data.buyerDisplayName, 1, 100)
+        && data.eligibleSubtotalCop is int && data.eligibleSubtotalCop >= 0
+        && isNonEmptyString(data.monthKey, 7, 10)
+        && data.settingsVersion is int && data.settingsVersion >= 1
+        && data.copValuePerPointSnapshot is int && data.copValuePerPointSnapshot >= 1
+        && data.orderBudgetCopSnapshot is int && data.orderBudgetCopSnapshot >= 0
+        && data.proportionalCapApplied is bool
+        && data.status in ['pending', 'processing', 'paused', 'completed', 'cancelled']
+        && data.totalRecipients is int && data.totalRecipients >= 0 && data.totalRecipients <= 500
+        && data.processedCount is int && data.processedCount >= 0 && data.processedCount <= data.totalRecipients
+        && data.totalPlannedPoints is int && data.totalPlannedPoints >= 0
+        && data.processedPoints is int && data.processedPoints >= 0
+        && data.recipients is list && data.recipients.size() <= 500
+        && data.processedRecipientIds is list && data.processedRecipientIds.size() <= 500
+        && data.failedRecipientIds is list && data.failedRecipientIds.size() <= 500
+        && isOptionalString(data, 'lastError', 300)
+        && isValidId(data.createdByUid)
+        && isNonEmptyString(data.createdByEmail, 5, 180)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
     }
 
     // =========================================================================
@@ -1391,6 +1440,26 @@ service cloud.firestore {
         && incoming().actorUid == request.auth.uid
         && incoming().createdAt == request.time;
       allow update, delete: if false;
+    }
+
+    // 28. Persistent Resumable Multi-Besties Reward Jobs (Admin Managed, No Delete)
+    match /bestieRewardJobs/{jobId} {
+      allow get, list: if isAnyActiveAdmin();
+      allow create: if isValidId(jobId)
+        && isAdmin()
+        && isValidBestieRewardJob(incoming())
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(jobId)
+        && isAdmin()
+        && isValidBestieRewardJob(incoming())
+        && incoming().orderId == existing().orderId
+        && incoming().buyerUserId == existing().buyerUserId
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
     }
   }
 }
