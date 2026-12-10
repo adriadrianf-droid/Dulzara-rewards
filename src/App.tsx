@@ -4,6 +4,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { AuthProvider } from './context/AuthContext';
 import { LandingPage } from './pages/LandingPage';
 import {
+  AuthActionPage,
   CompleteProfilePage,
   LoginPage,
   RecoverPasswordPage,
@@ -17,6 +18,9 @@ const MemberDashboard = lazy(() =>
 );
 const AdminPanel = lazy(() =>
   import('./pages/AdminPanel').then((m) => ({ default: m.AdminPanel }))
+);
+const UnsubscribePage = lazy(() =>
+  import('./pages/UnsubscribePage').then((m) => ({ default: m.UnsubscribePage }))
 );
 
 function PageLoader() {
@@ -45,6 +49,8 @@ export default function App() {
               <Route path="/registro" element={<RegisterPage />} />
               <Route path="/completar-registro" element={<CompleteProfilePage />} />
               <Route path="/recuperar" element={<RecoverPasswordPage />} />
+              <Route path="/auth/action" element={<AuthActionPage />} />
+              <Route path="/comunicaciones/baja" element={<UnsubscribePage />} />
               <Route path="/terminos" element={<TermsPage />} />
               <Route path="/privacidad" element={<PrivacyPage />} />
               <Route path="/mi-dulzara/*" element={<MemberDashboard />} />

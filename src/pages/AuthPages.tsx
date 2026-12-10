@@ -1,14 +1,17 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import {
+  applyActionCode,
+  confirmPasswordReset,
   createUserWithEmailAndPassword,
   sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
   updateProfile,
+  verifyPasswordResetCode,
 } from 'firebase/auth';
-import { ArrowLeft, CheckCircle2, Mail } from 'lucide-react';
+import { ArrowLeft, Check, CheckCircle2, Copy, Lock, Mail, MessageCircle } from 'lucide-react';
 import { BrandMark } from '../components/BrandMark';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -20,12 +23,125 @@ import {
   createInitialMemberRecords,
   getMemberProfile,
 } from '../services/firestoreService';
+import { ProgramSettings } from '../types/loyalty';
+import { renderWhatsappMessageTemplate } from '../utils/businessProfile';
 import {
   normalizeReferralCode,
   validateRegistrationInput,
 } from '../utils/loyaltyRules';
+import { buildMemberIdShareWhatsappUrl } from '../utils/operationsEngine';
+import { checkOperationAllowedByEmergencyControls } from '../utils/securityGuard';
 
 const PENDING_REF_KEY = 'dulzara_pending_ref';
+
+function PostRegistrationSuccessCard({
+  displayName,
+  memberCode,
+  settings,
+  onContinue,
+}: {
+  displayName: string;
+  memberCode: string;
+  settings: ProgramSettings;
+  onContinue: () => void;
+}) {
+  const [copied, setCopied] = useState(false);
+  const firstName = displayName.split(' ')[0] || displayName;
+  const shareUrl = buildMemberIdShareWhatsappUrl({
+    dulzaraWhatsapp: settings.whatsappNumber,
+    displayName,
+    memberCode,
+    brandName: settings.brandName,
+    storeName: settings.storeName,
+    messageTemplate: settings.whatsappDefaultMemberIdMessage,
+  });
+  const showWhatsappShare =
+    settings.whatsappEnabled !== false && Boolean(settings.whatsappNumber?.trim());
+  const welcomeCopy = renderWhatsappMessageTemplate(
+    settings.welcomeSubtitle ||
+      'Tu tarjeta {{marca}} ya está activa. Comparte tu ID por WhatsApp para que acreditemos tus compras fácilmente.',
+    {
+      marca: settings.brandName,
+      tienda: settings.storeName || 'Dulzara Store',
+      nombre: displayName,
+      codigo: memberCode,
+    }
+  );
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(memberCode);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Ignore clipboard failure
+    }
+  };
+
+  return (
+    <div className="space-y-5 text-center">
+      <div className="w-12 h-12 rounded-2xl bg-[#FCE8F1] text-[#C8437B] mx-auto flex items-center justify-center">
+        <CheckCircle2 className="w-6 h-6" strokeWidth={2} aria-hidden="true" />
+      </div>
+
+      <div className="space-y-1.5">
+        <h2 className="font-display text-2xl font-semibold text-[#3A1B12]">
+          ¡Bienvenida, <span className="italic text-[#C8437B]">{firstName}</span>!
+        </h2>
+        <p className="text-sm text-[#765A51] leading-relaxed">{welcomeCopy}</p>
+      </div>
+
+      <div className="dulzara-points-card rounded-2xl p-4 flex items-center justify-between gap-3 text-left">
+        <div>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#A43868]">
+            Tu ID único de miembro
+          </p>
+          <p className="font-display text-xl font-semibold text-[#3A1B12] mt-0.5 tabular-nums">
+            {memberCode}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => void handleCopy()}
+          className="dulzara-btn-white min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+        >
+          {copied ? (
+            <>
+              <Check className="w-4 h-4 text-[#1E754B]" aria-hidden="true" />
+              Copiado
+            </>
+          ) : (
+            <>
+              <Copy className="w-4 h-4 text-[#C8437B]" aria-hidden="true" />
+              Copiar ID
+            </>
+          )}
+        </button>
+      </div>
+
+      <div className="space-y-2.5 pt-1">
+        {showWhatsappShare && (
+          <a
+            href={shareUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="dulzara-btn-berry dulzara-cta-shine w-full min-h-[48px] px-5 py-2.5 rounded-full text-sm font-semibold inline-flex items-center justify-center gap-2"
+          >
+            <MessageCircle className="w-4 h-4" strokeWidth={2} aria-hidden="true" />
+            Enviar mi ID por WhatsApp
+          </a>
+        )}
+        <button
+          type="button"
+          onClick={onContinue}
+          className="dulzara-btn-outline w-full min-h-[46px] px-5 py-2.5 rounded-full text-sm font-semibold cursor-pointer"
+        >
+          Ir a Mi Dulzara
+        </button>
+      </div>
+    </div>
+  );
+}
 
 function AuthShell({
   title,
@@ -123,7 +239,7 @@ const INPUT_CLASS =
 export function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { user, needsOnboarding, refreshMemberData } = useAuth();
+  const { user, isAdmin, memberLoading, needsOnboarding, settings, refreshMemberData } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -133,12 +249,15 @@ export function LoginPage() {
     (location.state as { from?: string } | null)?.from || '/mi-dulzara';
 
   useEffect(() => {
-    if (user && !needsOnboarding) {
+    if (!user || memberLoading) return;
+    if (isAdmin && (from === '/admin' || needsOnboarding)) {
+      navigate('/admin', { replace: true });
+    } else if (!needsOnboarding) {
       navigate(from, { replace: true });
-    } else if (user && needsOnboarding) {
+    } else {
       navigate('/completar-registro', { replace: true });
     }
-  }, [user, needsOnboarding, navigate, from]);
+  }, [user, isAdmin, memberLoading, needsOnboarding, navigate, from]);
 
   const handleEmailLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -162,14 +281,8 @@ export function LoginPage() {
     setError('');
     setSubmitting(true);
     try {
-      const cred = await signInWithPopup(auth, googleProvider);
-      const existing = await getMemberProfile(cred.user.uid).catch(() => null);
+      await signInWithPopup(auth, googleProvider);
       await refreshMemberData();
-      if (!existing) {
-        navigate('/completar-registro', { replace: true });
-      } else {
-        navigate(from, { replace: true });
-      }
     } catch (err) {
       setError(formatFriendlyFirebaseError(err));
     } finally {
@@ -179,8 +292,8 @@ export function LoginPage() {
 
   return (
     <AuthShell
-      title="¡Holiii de nuevo!"
-      subtitle="Ingresa a Mi Dulzara para ver tus DulziPoints y beneficios."
+      title={settings.welcomeTitle?.trim() || '¡Holiii de nuevo!'}
+      subtitle={`Ingresa a ${settings.brandName} para ver tus DulziPoints y beneficios.`}
     >
       <GoogleButton
         label="Continuar con Google"
@@ -263,7 +376,7 @@ export function LoginPage() {
 export function RegisterPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const { user, needsOnboarding, refreshMemberData } = useAuth();
+  const { user, needsOnboarding, settings, refreshMemberData } = useAuth();
 
   const initialRef = normalizeReferralCode(
     searchParams.get('ref') || sessionStorage.getItem(PENDING_REF_KEY) || ''
@@ -279,6 +392,10 @@ export function RegisterPage() {
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [submitError, setSubmitError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [registeredMember, setRegisteredMember] = useState<{
+    displayName: string;
+    memberCode: string;
+  } | null>(null);
 
   useEffect(() => {
     const queryRef = normalizeReferralCode(searchParams.get('ref') || '');
@@ -289,16 +406,26 @@ export function RegisterPage() {
   }, [searchParams]);
 
   useEffect(() => {
+    if (registeredMember) return;
     if (user && !needsOnboarding) {
       navigate('/mi-dulzara', { replace: true });
     } else if (user && needsOnboarding) {
       navigate('/completar-registro', { replace: true });
     }
-  }, [user, needsOnboarding, navigate]);
+  }, [user, needsOnboarding, navigate, registeredMember]);
+
+  const registrationGuard = checkOperationAllowedByEmergencyControls(settings, 'registration');
 
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitError('');
+
+    if (!registrationGuard.allowed) {
+      setSubmitError(
+        registrationGuard.reason || 'Los nuevos registros están pausados temporalmente.'
+      );
+      return;
+    }
 
     const validation = validateRegistrationInput({
       displayName,
@@ -321,18 +448,22 @@ export function RegisterPage() {
         password
       );
       await updateProfile(cred.user, { displayName: displayName.trim() });
-      await createInitialMemberRecords({
+      const created = await createInitialMemberRecords({
         uid: cred.user.uid,
         displayName: displayName.trim(),
         email: email.trim().toLowerCase(),
         whatsapp: validation.normalizedWhatsapp,
         marketingOptIn,
         referredByCode: validation.normalizedReferralCode || undefined,
+        termsVersion: settings.termsVersion,
       });
       await sendEmailVerification(cred.user).catch(() => undefined);
       sessionStorage.removeItem(PENDING_REF_KEY);
+      setRegisteredMember({
+        displayName: created.profile.displayName,
+        memberCode: created.profile.memberCode,
+      });
       await refreshMemberData();
-      navigate('/mi-dulzara', { replace: true });
     } catch (err) {
       setSubmitError(formatFriendlyFirebaseError(err));
     } finally {
@@ -362,15 +493,40 @@ export function RegisterPage() {
     }
   };
 
+  if (registeredMember) {
+    return (
+      <AuthShell
+        title="¡Tu tarjeta está lista!"
+        subtitle="Comparte tu ID por WhatsApp con Dulzara para sumar tus puntos."
+      >
+        <PostRegistrationSuccessCard
+          displayName={registeredMember.displayName}
+          memberCode={registeredMember.memberCode}
+          settings={settings}
+          onContinue={() => navigate('/mi-dulzara', { replace: true })}
+        />
+      </AuthShell>
+    );
+  }
+
   return (
     <AuthShell
       wide
       title="Crea tu tarjeta Dulzara"
       subtitle="Es gratis y toma menos de un minuto empezar a sumar puntos."
     >
+      {!registrationGuard.allowed && (
+        <div
+          role="alert"
+          className="mb-5 p-4 rounded-2xl bg-[#FFF0E4] border border-[#F8D3BA] text-xs font-semibold text-[#8A2E14]"
+        >
+          {registrationGuard.reason}
+        </div>
+      )}
+
       <GoogleButton
         label="Registrarse con Google"
-        disabled={submitting}
+        disabled={submitting || !registrationGuard.allowed}
         onClick={handleGoogleRegister}
       />
 
@@ -472,6 +628,9 @@ export function RegisterPage() {
               placeholder="BESTIE-X7K92"
               className={INPUT_CLASS}
             />
+            <p className="mt-1 text-[11px] text-[#765A51] leading-snug">
+              Para beneficio de 1ª compra. Después puedes agregar todas tus Besties desde Mi Dulzara.
+            </p>
             {fieldErrors.referredByCode && (
               <p className="mt-1 text-xs font-bold text-[#C75930]">{fieldErrors.referredByCode}</p>
             )}
@@ -525,7 +684,7 @@ export function RegisterPage() {
 
         <button
           type="submit"
-          disabled={submitting}
+          disabled={submitting || !registrationGuard.allowed}
           className="dulzara-btn-berry dulzara-cta-shine w-full min-h-[48px] py-2.5 px-5 rounded-full text-sm font-semibold disabled:opacity-60 cursor-pointer"
         >
           {submitting ? 'Creando tu tarjeta...' : 'Crear mi tarjeta gratis'}
@@ -544,7 +703,7 @@ export function RegisterPage() {
 
 export function CompleteProfilePage() {
   const navigate = useNavigate();
-  const { user, profile, authReady, refreshMemberData, signOutUser } = useAuth();
+  const { user, profile, authReady, settings, refreshMemberData, signOutUser } = useAuth();
   const [displayName, setDisplayName] = useState(user?.displayName || '');
   const [whatsapp, setWhatsapp] = useState('');
   const [referredByCode, setReferredByCode] = useState(
@@ -555,6 +714,10 @@ export function CompleteProfilePage() {
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [submitError, setSubmitError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [completedMember, setCompletedMember] = useState<{
+    displayName: string;
+    memberCode: string;
+  } | null>(null);
 
   useEffect(() => {
     if (user?.displayName && !displayName) {
@@ -563,12 +726,13 @@ export function CompleteProfilePage() {
   }, [user, displayName]);
 
   useEffect(() => {
+    if (completedMember) return;
     if (authReady && !user) {
       navigate('/login', { replace: true });
     } else if (authReady && profile) {
       navigate('/mi-dulzara', { replace: true });
     }
-  }, [authReady, user, profile, navigate]);
+  }, [authReady, user, profile, navigate, completedMember]);
 
   const handleComplete = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -588,23 +752,43 @@ export function CompleteProfilePage() {
 
     setSubmitting(true);
     try {
-      await createInitialMemberRecords({
+      const created = await createInitialMemberRecords({
         uid: user.uid,
         displayName: displayName.trim(),
         email: user.email.toLowerCase(),
         whatsapp: validation.normalizedWhatsapp,
         marketingOptIn,
         referredByCode: validation.normalizedReferralCode || undefined,
+        termsVersion: settings.termsVersion,
       });
       sessionStorage.removeItem(PENDING_REF_KEY);
+      setCompletedMember({
+        displayName: created.profile.displayName,
+        memberCode: created.profile.memberCode,
+      });
       await refreshMemberData();
-      navigate('/mi-dulzara', { replace: true });
     } catch (err) {
       setSubmitError(formatFriendlyFirebaseError(err));
     } finally {
       setSubmitting(false);
     }
   };
+
+  if (completedMember) {
+    return (
+      <AuthShell
+        title="¡Tu tarjeta está lista!"
+        subtitle="Comparte tu ID por WhatsApp con Dulzara para sumar tus puntos."
+      >
+        <PostRegistrationSuccessCard
+          displayName={completedMember.displayName}
+          memberCode={completedMember.memberCode}
+          settings={settings}
+          onContinue={() => navigate('/mi-dulzara', { replace: true })}
+        />
+      </AuthShell>
+    );
+  }
 
   return (
     <AuthShell
@@ -659,6 +843,9 @@ export function CompleteProfilePage() {
             placeholder="BESTIE-X7K92"
             className={INPUT_CLASS}
           />
+          <p className="mt-1 text-[11px] text-[#765A51] leading-snug">
+            Para beneficio de 1ª compra. Después podrás conectar con todas tus Besties en Mi Dulzara.
+          </p>
           {fieldErrors.referredByCode && (
             <p className="mt-1 text-xs font-bold text-[#C75930]">{fieldErrors.referredByCode}</p>
           )}
@@ -737,13 +924,29 @@ export function RecoverPasswordPage() {
   const handleReset = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    if (!email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       setError('Ingresa un correo electrónico válido.');
       return;
     }
     setSubmitting(true);
     try {
-      await sendPasswordResetEmail(auth, email.trim().toLowerCase());
+      auth.languageCode = 'es';
+      try {
+        await sendPasswordResetEmail(auth, cleanEmail, {
+          url: `${window.location.origin}/login`,
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (
+          msg.includes('unauthorized-continue-uri') ||
+          msg.includes('invalid-continue-uri')
+        ) {
+          await sendPasswordResetEmail(auth, cleanEmail);
+        } else {
+          throw err;
+        }
+      }
       setSent(true);
     } catch (err) {
       setError(formatFriendlyFirebaseError(err));
@@ -755,7 +958,7 @@ export function RecoverPasswordPage() {
   return (
     <AuthShell
       title="Recuperar acceso"
-      subtitle="Te enviaremos un enlace seguro para crear una nueva contraseña."
+      subtitle="Te enviaremos un enlace seguro a tu correo para crear una nueva contraseña en Dulzara."
     >
       {sent ? (
         <div className="space-y-4">
@@ -764,7 +967,7 @@ export function RecoverPasswordPage() {
             <div>
               <p className="font-bold mb-1">Enlace enviado</p>
               <p className="text-xs text-[#785447] leading-relaxed">
-                Si existe una cuenta con <strong className="font-bold text-[#3B180A]">{email}</strong>, revisa tu bandeja de entrada en unos minutos.
+                Si existe una cuenta con <strong className="font-bold text-[#3B180A]">{email}</strong>, abre el enlace que llegará a tu bandeja de entrada o spam para crear tu nueva contraseña.
               </p>
             </div>
           </div>
@@ -814,6 +1017,205 @@ export function RecoverPasswordPage() {
               Volver a iniciar sesión
             </Link>
           </p>
+        </form>
+      )}
+    </AuthShell>
+  );
+}
+
+/**
+ * Branded Dulzara handler for Firebase Auth email links (/auth/action).
+ * Supports password reset and email verification showing ONLY the user's own email.
+ */
+export function AuthActionPage() {
+  const [searchParams] = useSearchParams();
+  const mode = searchParams.get('mode') || '';
+  const oobCode = searchParams.get('oobCode') || '';
+
+  const [status, setStatus] = useState<'loading' | 'ready' | 'done' | 'error'>('loading');
+  const [targetEmail, setTargetEmail] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    const initAction = async () => {
+      if (!oobCode || (mode !== 'resetPassword' && mode !== 'verifyEmail')) {
+        if (active) {
+          setError('Este enlace de seguridad no es válido o está incompleto.');
+          setStatus('error');
+        }
+        return;
+      }
+
+      try {
+        if (mode === 'resetPassword') {
+          const email = await verifyPasswordResetCode(auth, oobCode);
+          if (active) {
+            setTargetEmail(email);
+            setStatus('ready');
+          }
+        } else if (mode === 'verifyEmail') {
+          await applyActionCode(auth, oobCode);
+          if (active) {
+            setStatus('done');
+          }
+        }
+      } catch {
+        if (active) {
+          setError('Este enlace expiró o ya fue utilizado. Solicita uno nuevo desde Dulzara.');
+          setStatus('error');
+        }
+      }
+    };
+
+    void initAction();
+    return () => {
+      active = false;
+    };
+  }, [mode, oobCode]);
+
+  const handleConfirmPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    if (newPassword.length < 8) {
+      setError('Tu nueva contraseña debe tener al menos 8 caracteres.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setError('Las contraseñas no coinciden. Verifícalas e intenta de nuevo.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      await confirmPasswordReset(auth, oobCode, newPassword);
+      setStatus('done');
+    } catch (err) {
+      setError(formatFriendlyFirebaseError(err));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const title =
+    mode === 'verifyEmail' ? 'Verificación de correo' : 'Nueva contraseña Dulzara';
+  const subtitle =
+    mode === 'verifyEmail'
+      ? 'Confirmando tu correo electrónico en Dulzara Rewards.'
+      : 'Crea una nueva contraseña segura para volver a entrar a tu cuenta.';
+
+  return (
+    <AuthShell title={title} subtitle={subtitle}>
+      {status === 'loading' && (
+        <p className="text-sm text-[#765A51] text-center py-6">
+          Verificando tu enlace seguro...
+        </p>
+      )}
+
+      {status === 'error' && (
+        <div className="space-y-4">
+          <p
+            role="alert"
+            className="text-xs font-bold text-[#3B180A] bg-[#FFF0E4] border border-[#F8D3BA] rounded-2xl px-4 py-3"
+          >
+            {error}
+          </p>
+          <Link
+            to="/recuperar"
+            className="dulzara-btn-cocoa block w-full text-center min-h-[48px] py-3 px-4 rounded-2xl text-sm font-bold"
+          >
+            Solicitar un nuevo enlace
+          </Link>
+        </div>
+      )}
+
+      {status === 'done' && (
+        <div className="space-y-4">
+          <div className="p-4 rounded-2xl dulzara-mint-card text-sm text-[#3B180A] flex items-start gap-3">
+            <CheckCircle2 className="w-5 h-5 text-[#1B7448] shrink-0 mt-0.5" aria-hidden="true" />
+            <div>
+              <p className="font-bold mb-1">
+                {mode === 'verifyEmail'
+                  ? '¡Correo verificado!'
+                  : '¡Contraseña actualizada!'}
+              </p>
+              <p className="text-xs text-[#785447] leading-relaxed">
+                {mode === 'verifyEmail'
+                  ? 'Tu correo ya quedó confirmado en Dulzara Rewards.'
+                  : 'Ya puedes ingresar a tu cuenta Dulzara con tu nueva contraseña.'}
+              </p>
+            </div>
+          </div>
+          <Link
+            to="/login"
+            className="dulzara-btn-berry block w-full text-center min-h-[48px] py-3 px-4 rounded-full text-sm font-semibold"
+          >
+            Iniciar sesión en Dulzara
+          </Link>
+        </div>
+      )}
+
+      {status === 'ready' && mode === 'resetPassword' && (
+        <form onSubmit={handleConfirmPassword} className="space-y-4" noValidate>
+          <div className="p-3.5 rounded-2xl bg-[#FFF7F3] border border-[#F1E3DC] text-xs text-[#765A51]">
+            Cuenta:{' '}
+            <strong className="font-bold text-[#3A1B12]">{targetEmail}</strong>
+          </div>
+
+          <div>
+            <label htmlFor="new-pwd" className="block text-sm font-bold text-[#3B180A] mb-1.5">
+              Nueva contraseña (mín. 8 caracteres)
+            </label>
+            <div className="relative">
+              <Lock className="w-4 h-4 text-[#D44785] absolute left-4 top-3.5" aria-hidden="true" />
+              <input
+                id="new-pwd"
+                type="password"
+                autoComplete="new-password"
+                required
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                placeholder="Crea tu nueva contraseña"
+                className={`${INPUT_CLASS} pl-11`}
+              />
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="confirm-pwd" className="block text-sm font-bold text-[#3B180A] mb-1.5">
+              Confirmar contraseña
+            </label>
+            <div className="relative">
+              <Lock className="w-4 h-4 text-[#D44785] absolute left-4 top-3.5" aria-hidden="true" />
+              <input
+                id="confirm-pwd"
+                type="password"
+                autoComplete="new-password"
+                required
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                placeholder="Repite tu nueva contraseña"
+                className={`${INPUT_CLASS} pl-11`}
+              />
+            </div>
+          </div>
+
+          {error && (
+            <p role="alert" className="text-xs font-bold text-[#3B180A] bg-[#FFF0E4] border border-[#F8D3BA] rounded-2xl px-4 py-3">
+              {error}
+            </p>
+          )}
+
+          <button
+            type="submit"
+            disabled={submitting}
+            className="dulzara-btn-berry dulzara-cta-shine w-full min-h-[48px] py-2.5 px-5 rounded-full text-sm font-semibold disabled:opacity-60 cursor-pointer"
+          >
+            {submitting ? 'Guardando...' : 'Guardar nueva contraseña'}
+          </button>
         </form>
       )}
     </AuthShell>

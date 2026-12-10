@@ -1,0 +1,741 @@
+# DULZARA REWARDS — OPTIMIZACIÓN ADMINISTRATIVA, INTERACTIVIDAD Y SEGURIDAD AVANZADA
+
+Actúa como un equipo especializado en ingeniería de software Full Stack, ciberseguridad, Firebase, diseño UI/UX, comercio electrónico y gestión empresarial.
+
+Necesito llevar Dulzara Rewards a un nivel superior de calidad, facilidad de uso, seguridad y eficiencia administrativa.
+
+Analiza primero todo el código existente y las funcionalidades implementadas, incluyendo DulziPoints, Dulzara Besties 2.0, referidos, canjes, CRM, compras y estadísticas.
+
+No reconstruyas la aplicación desde cero. Conserva las cuentas, datos, historiales, reglas económicas y funcionalidades existentes.
+
+## 1. Objetivo general
+
+Quiero que administrar Dulzara Rewards sea extremadamente sencillo, dinámico e interactivo.
+
+Las operaciones habituales deben poder realizarse en pocos segundos, evitando formularios extensos, exceso de ventanas, navegación innecesaria y procesos repetitivos.
+
+Además de implementar mis solicitudes, identifica oportunidades de mejora que permitan aumentar la calidad, eficiencia, seguridad y escalabilidad del proyecto.
+
+No agregues funcionalidades innecesarias que desvíen el propósito principal: fidelización, recompra, referidos y crecimiento comercial rentable.
+
+## 2. Rediseño del panel administrativo
+
+Transforma el panel administrativo en una herramienta moderna, profesional, organizada y agradable de utilizar.
+
+Mantener la identidad visual de Dulzara, utilizando colores suaves, rosa pastel, fondos limpios y excelente jerarquía visual.
+
+Evitar:
+
+- Apariencia de plantilla generada por IA.
+- Exceso de tarjetas.
+- Mascotas y caricaturas.
+- Información repetida.
+- Menús excesivamente extensos.
+- Tablas difíciles de interpretar.
+- Animaciones que retrasen las operaciones.
+
+Incorporar:
+
+- Menú lateral plegable.
+- Buscador universal.
+- Accesos rápidos.
+- Ventanas laterales para editar información sin abandonar la pantalla.
+- Menús contextuales.
+- Filtros inteligentes.
+- Animaciones discretas.
+- Indicadores visuales de estado.
+- Notificaciones de confirmación.
+- Diseño responsive.
+- Atajos de teclado.
+- Estados de carga mediante skeletons.
+- Mensajes de error comprensibles.
+
+La administración debe funcionar perfectamente tanto desde computadores como desde teléfonos móviles.
+
+## 3. Dashboard administrativo inteligente
+
+La página principal debe mostrar prioritariamente las acciones que necesitamos realizar diariamente.
+
+Crear accesos rápidos para:
+
+- Acreditar puntos.
+- Buscar clienta.
+- Ajustar puntos.
+- Validar canje.
+- Registrar compra.
+- Gestionar referidos.
+- Consultar Besties.
+- Contactar clientas.
+- Revisar operaciones pendientes.
+
+Mostrar información relevante:
+
+- Compras registradas hoy.
+- Puntos acreditados hoy.
+- Canjes pendientes.
+- Nuevas clientas.
+- Referidos pendientes de validación.
+- Clientas próximas a recompra.
+- Alertas de seguridad.
+- Recompensas pendientes de utilizar.
+
+Permitir personalizar el orden de los accesos rápidos.
+
+Cada indicador deberá ser interactivo. Al pulsarlo, debe abrir el listado correspondiente con los filtros adecuados.
+
+No mostrar estadísticas inventadas ni recalcular toda la base de datos cada vez que se abra el panel.
+
+## 4. Buscador universal
+
+Implementar un buscador accesible desde cualquier sección administrativa.
+
+Permitir buscar mediante:
+
+- Nombre de clienta.
+- Correo electrónico.
+- Número de WhatsApp.
+- Identificador DUL.
+- Número de factura.
+- Código de canje.
+- Código de referido.
+- Código Bestie.
+
+Organizar los resultados por categoría.
+
+Al seleccionar una clienta, abrir inmediatamente su ficha interactiva.
+
+Al seleccionar una factura, mostrar la compra y los movimientos asociados.
+
+Al seleccionar un código de canje, abrir su validación.
+
+Incorporar búsqueda con espera breve entre pulsaciones para evitar consultas excesivas, resultados recientes y navegación mediante teclado.
+
+No descargar toda la colección de usuarios al navegador para realizar búsquedas.
+
+Proteger el buscador para que únicamente los administradores autorizados puedan acceder a datos privados.
+
+## 5. Ficha interactiva de clienta
+
+Rediseñar completamente la ficha individual de cada clienta.
+
+Mostrar:
+
+- Nombre e identificador.
+- Información de contacto.
+- Fecha de registro.
+- Estado de cuenta.
+- Nivel de fidelización.
+- Puntos disponibles.
+- Puntos pendientes.
+- Puntos reservados.
+- Puntos próximos a vencer.
+- Equivalencia monetaria.
+- Número de compras.
+- Total comprado.
+- Ticket promedio.
+- Última compra.
+- Bestie vinculada.
+- Referidos realizados.
+- Autorizaciones comerciales.
+
+Incorporar botones visibles para:
+
+- Acreditar puntos.
+- Añadir puntos.
+- Descontar puntos.
+- Registrar compra.
+- Validar canje.
+- Gestionar referidos.
+- Consultar Bestie.
+- Contactar por WhatsApp.
+- Añadir nota.
+- Consultar historial.
+- Gestionar incidencias.
+
+Organizar los detalles en pestañas:
+
+1. Resumen.
+2. Compras.
+3. Puntos.
+4. Canjes.
+5. Besties y referidos.
+6. Comunicaciones.
+7. Historial administrativo.
+
+Utilizar ventanas laterales o emergentes para ejecutar acciones sin abandonar la ficha.
+
+Permitir copiar fácilmente el nombre, teléfono, identificador y otros datos necesarios.
+
+## 6. Editor dinámico de DulziPoints
+
+Implementar un editor rápido de puntos accesible desde la ficha de cada clienta y desde el buscador universal.
+
+Permitir:
+
+- Añadir puntos.
+- Descontar puntos.
+- Otorgar bonificaciones especiales.
+- Compensar errores.
+- Realizar ajustes administrativos.
+- Corregir movimientos mediante reversiones auditadas.
+
+Incorporar botones rápidos:
+
++10, +25, +50, +100.
+
+Y sus equivalentes para descontar.
+
+Permitir introducir cantidades personalizadas.
+
+Mostrar instantáneamente:
+
+- Saldo anterior.
+- Puntos que serán añadidos o descontados.
+- Nuevo saldo.
+- Equivalencia monetaria.
+- Impacto económico del ajuste.
+- Motivo de la operación.
+
+El motivo será obligatorio.
+
+No permitir modificar directamente el campo de saldo en Firestore.
+
+Cada modificación deberá generar un movimiento independiente, actualizar el saldo consolidado y registrar el administrador responsable, fecha, motivo y valores anteriores y posteriores.
+
+Los ajustes manuales no deberán contabilizarse como compras ni generar automáticamente recompensas Bestie, referidos, cambios de nivel por gasto o comisiones adicionales.
+
+No permitir eliminar movimientos históricos.
+
+Si existen puntos reservados para un canje, protegerlos frente a descuentos administrativos incompatibles.
+
+Solicitar una confirmación reforzada para ajustes elevados, según un límite configurable.
+
+## 7. Acreditación de compras mejorada
+
+Optimizar el módulo «Acreditar puntos» para que sea la operación más sencilla del sistema.
+
+El formulario principal únicamente deberá solicitar:
+
+- Clienta.
+- Número de factura.
+- Importe elegible efectivamente pagado en productos, sin domicilio.
+- Fecha de compra, asignada automáticamente y editable cuando corresponda.
+
+Detectar automáticamente si existe una Bestie vinculada o un referido pendiente.
+
+Mostrar una vista previa dinámica de:
+
+- Puntos ordinarios.
+- Bonificaciones aplicables.
+- Puntos Bestie.
+- Recompensa de referido.
+- Nuevo saldo de la compradora.
+- Costo nominal total de los beneficios.
+
+Ejemplo:
+
+Compra elegible: $80.000 COP.
+
+- Compradora: +80 DulziPoints.
+- Bestie elegible: +40 DulziPoints.
+- Valor nominal ordinario: $2.400.
+- Valor nominal Bestie: $1.200.
+- Recompensa total emitida: $3.600.
+
+Este ejemplo supone que no se aplica ningún bono inicial ni se ha alcanzado el límite mensual.
+
+Añadir las opciones:
+
+- Confirmar compra.
+- Confirmar y registrar otra.
+- Confirmar y abrir WhatsApp.
+- Copiar resumen de recompensas.
+
+Después de acreditar los puntos, mostrar una confirmación visual clara.
+
+Impedir duplicaciones por doble clic, recarga, pérdida de conexión o reintento de solicitudes.
+
+Normalizar los números de factura antes de comprobar su unicidad.
+
+Validar las condiciones económicas definitivas desde el servidor al confirmar, aunque la interfaz haya mostrado una vista previa.
+
+## 8. Gestión de errores y reversión de operaciones
+
+Permitir corregir errores humanos sin comprometer la integridad del sistema.
+
+Cada compra o ajuste deberá disponer de una opción de revisión.
+
+Cuando corresponda, permitir:
+
+- Anular una compra.
+- Corregir un importe incorrecto.
+- Registrar devoluciones parciales.
+- Revertir puntos.
+- Corregir la asociación de una factura a una clienta.
+- Consultar las consecuencias de la corrección antes de aprobarla.
+
+Si una compra generó puntos ordinarios, Bestie y referidos, analizar y revertir correctamente todos los beneficios afectados.
+
+Conservar siempre el historial original y los movimientos compensatorios.
+
+Si las recompensas ya fueron utilizadas, registrar el ajuste pendiente correspondiente mediante una política transparente y configurable, sin realizar cobros no autorizados ni perder la trazabilidad económica.
+
+No ofrecer un botón de deshacer que simplemente elimine registros.
+
+## 9. Gestión avanzada de Dulzara Besties
+
+Conservar las reglas actuales:
+
+- Una Bestie activa por persona.
+- Un punto por cada $2.000 COP elegibles comprados por su Bestie.
+- Límite mensual inicial de 150 puntos.
+- Espera de 30 días tras desvinculación.
+- Prioridad del referido inicial sobre el incentivo recurrente.
+- Reversiones correspondientes por devoluciones.
+
+Crear una interfaz administrativa interactiva que permita visualizar las vinculaciones entre ambas clientas.
+
+Mostrar:
+
+- Fecha de vinculación.
+- Estado.
+- Puntos compartidos.
+- Compras que generaron recompensas.
+- Progreso del límite mensual.
+- Historial.
+- Solicitudes pendientes.
+- Alertas de posible abuso.
+
+Permitir abrir la ficha de cualquiera de las dos clientas desde la misma pantalla.
+
+No permitir alterar arbitrariamente una vinculación sin registrar el motivo y respetar el consentimiento de las personas involucradas.
+
+Diferenciar claramente las recompensas recurrentes de Besties y los bonos iniciales por referidos.
+
+## 10. Centro inteligente de recompra
+
+Mejorar el CRM existente para convertirlo en una herramienta práctica de seguimiento comercial.
+
+Crear grupos dinámicos:
+
+- Clientas nuevas.
+- Clientas que todavía no han realizado su segunda compra.
+- Clientas frecuentes.
+- Clientas inactivas durante 30, 60 o 90 días.
+- Clientas con puntos suficientes para canjear.
+- Clientas con recompensas próximas a vencer.
+- Clientas VIP.
+- Clientas con elevado potencial de recompra según su historial real.
+- Mejores referentes.
+
+Permitir pulsar cada grupo y consultar inmediatamente las clientas correspondientes.
+
+Incorporar filtros combinados y acciones rápidas de contacto mediante WhatsApp.
+
+Preparar sugerencias de seguimiento basadas en fechas, compras y preferencias voluntarias.
+
+No inventar preferencias de productos, dado que únicamente registramos el importe de las compras.
+
+Respetar las autorizaciones comerciales y evitar comunicaciones repetitivas.
+
+No implementar automatización masiva no autorizada ni contratar APIs de WhatsApp.
+
+## 11. Centro de tareas y alertas
+
+Crear un centro administrativo que identifique automáticamente tareas pendientes como:
+
+- Canjes esperando confirmación.
+- Reservas próximas a vencer.
+- Referidos pendientes de revisión.
+- Clientas que solicitaron vinculación.
+- Incidencias de puntos.
+- Facturas duplicadas rechazadas.
+- Solicitudes de eliminación de cuenta.
+- Posibles operaciones sospechosas.
+- Errores de procesamiento.
+- Presupuesto promocional próximo a agotarse.
+
+Clasificar las alertas por prioridad.
+
+Permitir marcar tareas como revisadas, abrir la operación relacionada y registrar su resolución.
+
+No generar alertas repetidas innecesariamente.
+
+## 12. Protección integral contra accesos no autorizados
+
+Realizar una auditoría de seguridad del código existente siguiendo las recomendaciones oficiales de Firebase y OWASP.
+
+Implementar una arquitectura de mínimo privilegio y denegación por defecto.
+
+Establecer roles administrativos:
+
+- Propietario.
+- Administrador.
+- Operador comercial.
+- Consulta.
+
+El propietario podrá gestionar permisos y configuraciones críticas.
+
+Un operador comercial únicamente podrá acceder a las funcionalidades necesarias para realizar su trabajo.
+
+Verificar los permisos en cada solicitud del servidor, no solamente al mostrar u ocultar botones.
+
+Impedir que una persona acceda a `/admin` manipulando URLs, variables del navegador, documentos de Firebase o solicitudes HTTP.
+
+No utilizar correos electrónicos escritos directamente en el frontend como único mecanismo de autorización administrativa.
+
+Implementar Firebase Custom Claims o un mecanismo equivalente de autorización controlado y verificado por el servidor.
+
+Proteger especialmente la creación y modificación de administradores.
+
+Recomendar autenticación multifactor para las cuentas administrativas. Si no está disponible en el plan actual, documentar la limitación y ofrecer medidas alternativas compatibles sin activar facturación.
+
+Permitir revocar sesiones y suspender accesos administrativos ante incidentes.
+
+Solicitar autenticación reciente para operaciones especialmente sensibles cuando sea técnicamente posible.
+
+## 13. Protección contra inyección de código
+
+Proteger todos los formularios, buscadores, perfiles, notas, códigos, campos administrativos y endpoints.
+
+Prevenir:
+
+- Cross-Site Scripting (XSS).
+- Inyección de HTML y JavaScript.
+- Inyección de consultas y operadores NoSQL.
+- Manipulación de parámetros.
+- Mass assignment.
+- Inyección de comandos.
+- Prototype pollution.
+- Path traversal.
+- CSRF cuando corresponda.
+- Acceso indebido a objetos de otras cuentas (IDOR/BOLA).
+- Escalamiento de privilegios.
+- Redirecciones abiertas.
+- SSRF cuando existan solicitudes externas desde el servidor.
+
+Validar todos los datos mediante esquemas estrictos en el backend.
+
+Rechazar campos desconocidos, tipos incorrectos, valores fuera de rango y formatos inválidos.
+
+Utilizar mecanismos seguros de renderizado y codificación de salida.
+
+No ejecutar texto introducido por usuarios como código.
+
+Evitar eval(), new Function() y mecanismos similares con entradas externas.
+
+No utilizar dangerouslySetInnerHTML con contenido no confiable.
+
+Si resulta imprescindible mostrar contenido HTML, utilizar un sanitizador reconocido con una lista restrictiva de elementos permitidos.
+
+Aplicar Content Security Policy y encabezados de seguridad compatibles con Firebase Authentication, Google Sign-In y los recursos legítimos de la aplicación.
+
+Probar estas medidas antes de aplicarlas definitivamente para evitar romper funcionalidades existentes.
+
+## 14. Protección de API Keys y secretos
+
+Diferenciar claramente entre la configuración pública del SDK web de Firebase y las credenciales privadas.
+
+La Firebase API Key pública identifica el proyecto y no constituye por sí sola un mecanismo de autorización.
+
+Restringirla a las APIs de Firebase realmente utilizadas y aplicar restricciones adicionales cuando sean compatibles.
+
+No reutilizar esta clave para Gemini ni otros servicios privados.
+
+Nunca exponer:
+
+- Claves privadas de cuentas de servicio.
+- Credenciales de Firebase Admin SDK.
+- Secretos del backend.
+- Tokens de acceso privados.
+- Claves de Gemini u otras APIs sensibles.
+- Contraseñas.
+- Credenciales de despliegue.
+
+No almacenar secretos en variables VITE_, archivos públicos, bundles de JavaScript, repositorios GitHub, registros de consola o respuestas de error.
+
+Utilizar variables de entorno privadas y mecanismos seguros de gestión de secretos.
+
+Mantener un archivo `.env.example` sin valores reales.
+
+Revisar el código fuente, historial accesible del repositorio, archivos compilados y respuestas del servidor para detectar posibles exposiciones.
+
+Si se identifica una credencial privada expuesta, informar inmediatamente al propietario y proporcionar instrucciones para revocarla y reemplazarla.
+
+No limitarse a ocultar visualmente una clave ni utilizar ofuscación como mecanismo de seguridad.
+
+## 15. Protección avanzada de Firebase
+
+Revisar exhaustivamente las Firestore Security Rules.
+
+Aplicar denegación de acceso por defecto y permisos específicos por colección, documento y operación.
+
+Las clientas solo podrán acceder a sus propios datos autorizados.
+
+No deberán poder:
+
+- Modificar su saldo.
+- Acreditar puntos.
+- Crear compras.
+- Aprobar referidos.
+- Alterar niveles.
+- Cambiar condiciones económicas.
+- Modificar otras cuentas.
+- Consultar información privada de otras clientas.
+- Convertirse en administradoras.
+
+Toda operación económica crítica deberá ejecutarse desde un backend seguro que verifique autenticación, autorización e integridad.
+
+Recordar que Firebase Admin SDK no está limitado por las Firestore Security Rules, por lo que también debe aplicar controles de autorización explícitos.
+
+Preparar Firebase App Check para reducir solicitudes abusivas procedentes de clientes no autorizados.
+
+Comprobar su compatibilidad y observar las métricas antes de activar su aplicación obligatoria.
+
+Si requiere configuración manual en Firebase Console, entregar instrucciones exactas.
+
+No declarar App Check activado si únicamente se ha incorporado su código.
+
+## 16. Protección contra ataques automatizados y consumo abusivo
+
+Implementar medidas contra:
+
+- Ataques de fuerza bruta.
+- Creación masiva de cuentas.
+- Bots.
+- Spam de solicitudes Bestie.
+- Enumeración de usuarios.
+- Intentos repetidos de canje.
+- Manipulación de códigos.
+- Solicitudes excesivas.
+- Agotamiento intencional de cuotas gratuitas.
+
+Aplicar límites de frecuencia por cuenta, operación y otras señales apropiadas.
+
+Utilizar mecanismos persistentes o distribuidos cuando sea necesario. No depender únicamente de variables en memoria que desaparezcan al reiniciar el servidor.
+
+Optimizar estos mecanismos para que no consuman innecesariamente las cuotas que intentan proteger.
+
+No bloquear automáticamente clientas legítimas por compartir una dirección IP o domicilio.
+
+Incluir periodos de espera y controles adicionales para operaciones sospechosas.
+
+Configurar respuestas genéricas para evitar revelar si existe una cuenta asociada a un correo electrónico o teléfono.
+
+## 17. Centro de seguridad administrativo
+
+Crear una sección denominada «Seguridad».
+
+Mostrar información real y disponible sobre:
+
+- Operaciones administrativas recientes.
+- Cambios de permisos.
+- Intentos de operaciones rechazadas.
+- Ajustes elevados de puntos.
+- Facturas duplicadas.
+- Canjes sospechosos.
+- Cuentas suspendidas.
+- Estado de las protecciones configuradas.
+- Última auditoría disponible.
+- Estado de las dependencias.
+
+No inventar información de accesos, direcciones IP ni intentos de ataque que el sistema no pueda observar realmente.
+
+Implementar un registro de auditoría protegido que las clientas y operadores sin permisos no puedan modificar ni eliminar.
+
+Evitar almacenar contraseñas, secretos, tokens o datos personales innecesarios en los logs.
+
+Permitir exportar informes de seguridad únicamente al propietario autorizado.
+
+## 18. Modo de emergencia y recuperación
+
+Implementar controles administrativos que permitan pausar temporalmente:
+
+- Nuevos registros.
+- Acreditaciones de puntos.
+- Canjes.
+- Nuevas vinculaciones Bestie.
+- Referidos.
+- Campañas promocionales.
+
+Crear un modo mantenimiento para incidentes graves.
+
+Estos controles deberán aplicarse realmente desde el servidor y no únicamente ocultar botones.
+
+El propietario debe conservar un acceso seguro para gestionar la recuperación.
+
+No eliminar puntos ni recompensas adquiridas al activar el modo mantenimiento.
+
+Preparar un procedimiento documentado para:
+
+- Revocar accesos.
+- Rotar credenciales.
+- Investigar operaciones sospechosas.
+- Restaurar información.
+- Reconciliar saldos.
+- Recuperar la operación normal.
+
+## 19. Copias de seguridad y protección de datos
+
+Permitir exportaciones administrativas seguras de:
+
+- Clientas.
+- Compras.
+- Movimientos de puntos.
+- Canjes.
+- Referidos.
+- Vinculaciones Bestie.
+- Configuración.
+- Auditoría.
+
+Diferenciar una exportación CSV administrativa de una copia de seguridad completa y recuperable de Firestore.
+
+Evaluar métodos de respaldo compatibles con el plan gratuito.
+
+Si los respaldos gestionados o restauraciones requieren facturación, informar antes de habilitarlos.
+
+Evitar exportaciones públicas, descargas sin autorización y exposición innecesaria de datos personales.
+
+Proteger también los archivos CSV frente a la inyección de fórmulas al abrirlos en Excel.
+
+Documentar procedimientos de recuperación y comprobarlos en un entorno de prueba.
+
+## 20. Optimización de rendimiento y cuotas
+
+Mantener Dulzara Store y Dulzara Rewards completamente independientes.
+
+No implementar autenticación en Dulzara Store ni conectar sus bases de datos.
+
+Conservar el funcionamiento por WhatsApp.
+
+Optimizar Firebase mediante:
+
+- Consultas paginadas.
+- Índices compuestos.
+- Búsqueda selectiva.
+- Saldos consolidados.
+- Caché apropiada.
+- Estadísticas incrementales.
+- Carga diferida.
+- Actualización de datos únicamente cuando sea necesario.
+- Prevención de consultas duplicadas.
+- Cancelación de listeners innecesarios.
+
+Desplegar y verificar los índices requeridos para todas las consultas realmente utilizadas.
+
+No considerar los índices necesarios como opcionales si su ausencia impide que una funcionalidad opere correctamente.
+
+No utilizar consultas permanentes cada pocos segundos.
+
+No habilitar facturación ni crear proyectos adicionales para evadir límites.
+
+Implementar un tratamiento adecuado de los errores de cuota, evitando bucles de reintentos y operaciones económicas incompletas.
+
+## 21. Mejoras adicionales de experiencia
+
+Identifica e implementa mejoras útiles que no hayan sido solicitadas expresamente, siempre que respeten el objetivo de Dulzara Rewards.
+
+Considera:
+
+- Historial visual de actividad.
+- Filtros guardados.
+- Accesos recientes.
+- Resúmenes fáciles de copiar.
+- Mensajes de WhatsApp personalizados.
+- Preferencias de visualización administrativa.
+- Confirmaciones contextuales.
+- Comparación de periodos.
+- Accesibilidad.
+- Navegación mediante teclado.
+- Reducción de movimiento para personas que lo prefieran.
+- Ayuda contextual.
+- Estados vacíos explicativos.
+- Herramientas de detección de inconsistencias.
+
+No agregues dependencias, servicios, funciones de IA o complejidad técnica sin una justificación clara.
+
+Si detectas una mejora que implica modificar condiciones económicas, eliminar datos o contratar servicios, solicita autorización antes de aplicarla.
+
+## 22. Auditoría de dependencias y despliegue
+
+Revisar todas las dependencias instaladas.
+
+Eliminar las que no se utilicen y actualizar aquellas que presenten vulnerabilidades, comprobando su compatibilidad.
+
+Revisar especialmente los problemas de seguridad anteriormente detectados en @grpc/grpc-js y las dependencias relacionadas con Firebase.
+
+Ejecutar auditorías de dependencias, análisis estático y compilación.
+
+Comprobar que todos los endpoints funcionan realmente en el entorno de producción previsto y no únicamente en el servidor de desarrollo de Google AI Studio.
+
+No declarar resueltos los problemas de despliegue hasta verificarlos.
+
+No habilitar servicios de pago sin autorización.
+
+## 23. Pruebas obligatorias
+
+Conservar las 42 pruebas automatizadas anteriores y ampliar la cobertura.
+
+Realizar pruebas de:
+
+- Acreditación de puntos.
+- Ajustes administrativos.
+- Facturas duplicadas.
+- Operaciones simultáneas.
+- Reversiones.
+- Devoluciones.
+- Besties.
+- Referidos.
+- Canjes.
+- Accesos administrativos no autorizados.
+- Manipulación de solicitudes.
+- Acceso a datos de otras cuentas.
+- Inyección de código.
+- Validación de entradas.
+- Exposición accidental de secretos.
+- Límites de frecuencia.
+- Firestore Security Rules.
+- Revocación de permisos.
+- Modo mantenimiento.
+- Errores de conexión.
+- Recuperación de operaciones.
+- Rendimiento móvil.
+- Funcionamiento real del backend.
+
+Utilizar Firebase Emulator Suite o un entorno de prueba seguro compatible cuando corresponda.
+
+No ejecutar pruebas destructivas contra datos reales.
+
+Diferenciar claramente pruebas unitarias, pruebas de integración, pruebas de reglas de seguridad y pruebas completas E2E.
+
+No considerar que una operación es segura únicamente porque compila correctamente.
+
+## 24. Instrucciones finales
+
+Implementa directamente las mejoras en etapas internas, comenzando por la seguridad de las operaciones económicas y posteriormente la optimización administrativa y visual.
+
+Conserva todas las funcionalidades existentes y el diseño cálido, femenino, elegante y natural de la experiencia de las clientas.
+
+No utilices mascotas.
+
+No reconstruyas innecesariamente la aplicación.
+
+No modifiques las condiciones económicas sin autorización.
+
+No habilites facturación.
+
+Al finalizar, entrega un informe breve indicando:
+
+- Mejoras implementadas.
+- Nuevas funcionalidades añadidas por iniciativa propia.
+- Archivos y módulos modificados.
+- Vulnerabilidades detectadas y corregidas.
+- Medidas de seguridad realmente activadas.
+- Pruebas ejecutadas y resultados.
+- Configuraciones manuales pendientes.
+- Riesgos que todavía permanecen.
+- Estado real de preparación para producción.
+
+No inventes resultados, no ocultes limitaciones y no afirmes que la aplicación es completamente invulnerable.
+
+Quiero que Dulzara Rewards se convierta en una plataforma empresarial segura, intuitiva, dinámica, visualmente excelente y preparada para crecer sin complicar nuestra operación diaria.

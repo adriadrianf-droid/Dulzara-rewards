@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ArrowUpRight,
   Bell,
@@ -9,24 +9,39 @@ import {
   Gift,
   HeartHandshake,
   MessageCircle,
+  RotateCcw,
   ShoppingBag,
   Sparkles,
 } from 'lucide-react';
 import { BottomSheet } from '../BottomSheet';
+import { formatFriendlyFirebaseError } from '../../lib/firebase';
+import {
+  fetchMemberRedemptions,
+  releaseRedemptionTransaction,
+  reserveRedemptionPointsTransaction,
+} from '../../services/operationsService';
 import {
   LoyaltyTier,
   NotificationItem,
   ProgramSettings,
+  RedemptionRecord,
   TierId,
 } from '../../types/loyalty';
 import {
   calculatePointsCopValue,
   DEFAULT_TIERS,
-  evaluateRedemptionEligibility,
   formatCop,
+  formatPointsWord,
 } from '../../utils/loyaltyRules';
-
-const ORDER_EXAMPLES = [30000, 50000, 80000, 120000];
+import {
+  buildDynamicTierDisplayBenefits,
+  getBestiesRateSummary,
+  getEarnRateSummary,
+} from '../../utils/dynamicProgramCopy';
+import {
+  buildMemberIdShareWhatsappUrl,
+  buildRedemptionShareWhatsappUrl,
+} from '../../utils/operationsEngine';
 
 export function BenefitsMenuSheet({
   open,
@@ -35,6 +50,8 @@ export function BenefitsMenuSheet({
   onOpenEarnPoints,
   onOpenLevels,
   storeUrl,
+  storeName = 'Dulzara Store',
+  storeLinkEnabled = true,
   minRedeemPoints,
 }: {
   open: boolean;
@@ -43,6 +60,8 @@ export function BenefitsMenuSheet({
   onOpenEarnPoints: () => void;
   onOpenLevels: () => void;
   storeUrl: string;
+  storeName?: string;
+  storeLinkEnabled?: boolean;
   minRedeemPoints: number;
 }) {
   return (
@@ -125,27 +144,29 @@ export function BenefitsMenuSheet({
           <ChevronRight className="w-4 h-4 text-[#6E45A6] shrink-0" aria-hidden="true" />
         </button>
 
-        <a
-          href={storeUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="dulzara-honey-card dulzara-interactive w-full p-4 rounded-2xl flex items-center justify-between gap-3 text-left"
-        >
-          <span className="flex items-center gap-3.5 min-w-0">
-            <span className="w-10 h-10 rounded-xl bg-white/90 text-[#A56810] flex items-center justify-center shrink-0">
-              <ShoppingBag className="w-5 h-5" strokeWidth={2} aria-hidden="true" />
-            </span>
-            <span className="min-w-0">
-              <span className="block text-sm font-bold text-[#3B180A]">
-                Ir a Dulzara Store
+        {storeLinkEnabled && storeUrl && (
+          <a
+            href={storeUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="dulzara-honey-card dulzara-interactive w-full p-4 rounded-2xl flex items-center justify-between gap-3 text-left"
+          >
+            <span className="flex items-center gap-3.5 min-w-0">
+              <span className="w-10 h-10 rounded-xl bg-white/90 text-[#A56810] flex items-center justify-center shrink-0">
+                <ShoppingBag className="w-5 h-5" strokeWidth={2} aria-hidden="true" />
               </span>
-              <span className="block text-xs text-[#785447] mt-0.5">
-                Maquillaje, skincare y accesorios
+              <span className="min-w-0">
+                <span className="block text-sm font-bold text-[#3B180A]">
+                  Ir a {storeName}
+                </span>
+                <span className="block text-xs text-[#785447] mt-0.5">
+                  Maquillaje, skincare y accesorios
+                </span>
               </span>
             </span>
-          </span>
-          <ArrowUpRight className="w-4 h-4 text-[#A56810] shrink-0" aria-hidden="true" />
-        </a>
+            <ArrowUpRight className="w-4 h-4 text-[#A56810] shrink-0" aria-hidden="true" />
+          </a>
+        )}
       </div>
     </BottomSheet>
   );
@@ -154,141 +175,344 @@ export function BenefitsMenuSheet({
 export function UsePointsSheet({
   open,
   onClose,
+  userId,
+  displayName,
   availablePoints,
+  reservedPoints,
   settings,
   memberCode,
-  whatsappHelpUrl,
+  onPointsChanged,
 }: {
   open: boolean;
   onClose: () => void;
+  userId: string;
+  displayName: string;
   availablePoints: number;
+  reservedPoints: number;
   settings: ProgramSettings;
   memberCode: string;
-  whatsappHelpUrl: string;
+  onPointsChanged: () => Promise<void>;
 }) {
-  const [selectedOrderCop, setSelectedOrderCop] = useState(50000);
+  const minPts = Math.max(1, settings.minRedeemPoints);
+  const [selectedPoints, setSelectedPoints] = useState(
+    Math.min(availablePoints, Math.max(minPts, availablePoints))
+  );
+  const [redemptions, setRedemptions] = useState<RedemptionRecord[]>([]);
+  const [loadingList, setLoadingList] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [releasingCode, setReleasingCode] = useState<string | null>(null);
+  const [copiedCode, setCopiedCode] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState('');
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!open) return;
+    setError('');
+    setFeedback('');
+    setSelectedPoints(availablePoints >= minPts ? availablePoints : minPts);
+    let cancelled = false;
+    setLoadingList(true);
+    fetchMemberRedemptions(userId)
+      .then((items) => {
+        if (!cancelled) setRedemptions(items);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingList(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, userId, availablePoints, minPts]);
+
+  const activeReservations = redemptions.filter((r) => r.status === 'reserved');
+  const expiryHours = Math.max(1, settings.redemptionExpiryHours ?? 48);
+  const expiryHoursLabel = `${expiryHours} ${expiryHours === 1 ? 'hora' : 'horas'}`;
   const copValue = calculatePointsCopValue(availablePoints, settings.copValuePerPoint);
-  const evaluation = evaluateRedemptionEligibility({
-    availablePoints,
-    orderSubtotalCop: selectedOrderCop,
-    settings,
-  });
+  const clampedPoints = Math.min(availablePoints, Math.max(minPts, Math.trunc(selectedPoints || minPts)));
+  const selectedCopDiscount = calculatePointsCopValue(clampedPoints, settings.copValuePerPoint);
+  const canGenerate = settings.pointsModuleEnabled && availablePoints >= minPts;
+  const recommendedMinOrder = Math.max(
+    settings.minRedeemOrderCop,
+    Math.ceil((selectedCopDiscount * 100) / Math.max(1, settings.maxRedeemDiscountPercent))
+  );
+
+  const handleGenerateCode = async () => {
+    setError('');
+    setFeedback('');
+    setSubmitting(true);
+    try {
+      const created = await reserveRedemptionPointsTransaction({
+        userId,
+        pointsRequested: clampedPoints,
+        settings,
+      });
+      setRedemptions((prev) => [created, ...prev]);
+      setFeedback(`¡Código ${created.code} reservado! Envíalo por WhatsApp al hacer tu pedido.`);
+      await onPointsChanged();
+    } catch (err) {
+      setError(formatFriendlyFirebaseError(err));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleReleaseCode = async (code: string) => {
+    setError('');
+    setFeedback('');
+    setReleasingCode(code);
+    try {
+      const res = await releaseRedemptionTransaction({
+        redemptionCode: code,
+        actorUid: userId,
+        actorEmail: userId,
+        isAdminActor: false,
+      });
+      setRedemptions((prev) =>
+        prev.map((item) =>
+          item.code === code ? { ...item, status: 'released' } : item
+        )
+      );
+      setFeedback(`Reserva liberada. Devolvimos ${res.pointsReturned} puntos a tu saldo disponible.`);
+      await onPointsChanged();
+    } catch (err) {
+      setError(formatFriendlyFirebaseError(err));
+    } finally {
+      setReleasingCode(null);
+    }
+  };
+
+  const handleCopyCode = async (code: string) => {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopiedCode(code);
+      window.setTimeout(() => setCopiedCode(null), 2000);
+    } catch {
+      // Ignore clipboard failure
+    }
+  };
 
   return (
     <BottomSheet
       open={open}
       onClose={onClose}
-      title="Usar mis DulziPoints"
-      subtitle="Mira cuánto puedes ahorrar en tu próxima compra"
+      title="Usar mis puntos"
+      subtitle="Genera un código único de canje y compártelo por WhatsApp"
     >
+      {/* Balance Summary */}
       <div className="dulzara-points-card rounded-2xl p-5 flex items-start justify-between gap-4">
         <div>
-          <p className="text-xs font-extrabold text-[#9A3362]">Mi saldo disponible</p>
+          <p className="text-xs font-extrabold text-[#9A3362]">Tu saldo disponible</p>
           <p className="font-display text-3xl font-bold text-[#3B180A] tabular-nums mt-1 leading-none">
-            {availablePoints} puntos
+            {availablePoints} {availablePoints === 1 ? 'punto' : 'puntos'}
           </p>
           <p className="text-sm font-semibold text-[#785447] tabular-nums mt-1.5">
             Equivalentes a {formatCop(copValue, true)}
+            {reservedPoints > 0 ? ` · ${reservedPoints} puntos reservados` : ''}
           </p>
         </div>
         <Sparkles className="w-5 h-5 text-[#D44785] shrink-0" strokeWidth={2} aria-hidden="true" />
       </div>
 
-      {/* Real-rule interactive savings preview */}
-      <div className="space-y-3">
-        <p className="text-sm font-bold text-[#3B180A]">
-          Simula tu descuento según el valor de tu pedido:
-        </p>
-        <div className="grid grid-cols-4 gap-2">
-          {ORDER_EXAMPLES.map((amt) => {
-            const active = selectedOrderCop === amt;
+      {feedback && (
+        <div className="dulzara-mint-card rounded-2xl p-3.5 text-xs font-semibold text-[#1B7448]">
+          {feedback}
+        </div>
+      )}
+
+      {error && (
+        <div role="alert" className="dulzara-peach-card rounded-2xl p-3.5 text-xs font-semibold text-[#3B180A]">
+          {error}
+        </div>
+      )}
+
+      {/* Active Reserved Codes */}
+      {activeReservations.length > 0 && (
+        <div className="space-y-2.5">
+          <p className="text-xs font-bold uppercase tracking-[0.1em] text-[#A43868]">
+            Tu código activo para WhatsApp
+          </p>
+          {activeReservations.map((item) => {
+            const waUrl = buildRedemptionShareWhatsappUrl({
+              dulzaraWhatsapp: settings.whatsappNumber,
+              displayName,
+              memberCode,
+              redemptionCode: item.code,
+              pointsReserved: item.pointsReserved,
+              copValue: item.copValue,
+              brandName: settings.brandName,
+              storeName: settings.storeName,
+              messageTemplate: settings.whatsappDefaultRedemptionMessage,
+            });
+            const showWhatsappBtn =
+              settings.whatsappEnabled !== false && Boolean(settings.whatsappNumber?.trim());
             return (
-              <button
-                key={amt}
-                type="button"
-                onClick={() => setSelectedOrderCop(amt)}
-                aria-pressed={active}
-                className={`min-h-[42px] px-1 sm:px-2 py-1.5 rounded-xl text-xs font-bold tabular-nums border cursor-pointer transition-colors whitespace-nowrap ${
-                  active
-                    ? 'bg-[#D44785] text-white border-[#D44785]'
-                    : 'bg-white text-[#3B180A] border-[#F2DFD5] hover:border-[#D44785]/50'
-                }`}
+              <div
+                key={item.code}
+                className="dulzara-mint-card rounded-2xl p-4 space-y-3"
               >
-                {formatCop(amt)}
-              </button>
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <p className="font-display text-xl font-bold text-[#3A1B12] tabular-nums">
+                      {item.code}
+                    </p>
+                    <p className="text-xs font-semibold text-[#1E754B] tabular-nums mt-0.5">
+                      {item.pointsReserved} puntos reservados · {formatCop(item.copValue, true)} de descuento
+                    </p>
+                    <p className="text-[11px] text-[#765A51] mt-0.5 tabular-nums">
+                      Válido por {expiryHoursLabel} · Uso único
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyCode(item.code)}
+                    className="dulzara-btn-white min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                  >
+                    {copiedCode === item.code ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-[#1E754B]" aria-hidden="true" />
+                        Copiado
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5 text-[#C8437B]" aria-hidden="true" />
+                        Copiar
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-2">
+                  {showWhatsappBtn && (
+                    <a
+                      href={waUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="dulzara-btn-cocoa dulzara-cta-shine flex-1 min-h-[44px] px-4 py-2 rounded-full text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2"
+                    >
+                      <MessageCircle className="w-4 h-4" strokeWidth={2} aria-hidden="true" />
+                      Enviar código por WhatsApp
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    disabled={releasingCode === item.code}
+                    onClick={() => void handleReleaseCode(item.code)}
+                    className="dulzara-btn-white min-h-[44px] px-4 py-2 rounded-full text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5 text-[#765A51]" aria-hidden="true" />
+                    {releasingCode === item.code ? 'Liberando...' : 'Liberar reserva'}
+                  </button>
+                </div>
+              </div>
             );
           })}
         </div>
+      )}
 
-        <div
-          className={`rounded-2xl p-4 ${
-            evaluation.eligible ? 'dulzara-mint-card' : 'dulzara-card'
-          }`}
-        >
-          {evaluation.eligible ? (
-            <div className="space-y-1">
-              <p className="text-xs font-extrabold text-[#1B7448]">
-                Puedes aplicar tus puntos en esta compra
-              </p>
-              <p className="font-display text-2xl font-bold text-[#3B180A] tabular-nums">
-                Hasta {formatCop(evaluation.maxDiscountCop, true)} de ahorro
-              </p>
-              <p className="text-xs font-semibold text-[#785447] tabular-nums">
-                Usando {evaluation.maxUsablePoints} DulziPoints (tope {settings.maxRedeemDiscountPercent}% del subtotal).
-              </p>
-            </div>
-          ) : (
-            <div className="space-y-1">
-              <p className="text-sm font-bold text-[#3B180A]">Aún no alcanzas este canje</p>
-              <p className="text-xs text-[#785447] leading-relaxed">
-                {evaluation.reason}
-              </p>
-            </div>
-          )}
+      {/* Generator Section */}
+      {canGenerate ? (
+        <div className="dulzara-card rounded-2xl p-4 space-y-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <label htmlFor="redeem-points-range" className="text-sm font-bold text-[#3A1B12]">
+              ¿Cuántos puntos quieres usar?
+            </label>
+            <span className="font-display text-lg font-bold text-[#C8437B] tabular-nums">
+              {clampedPoints} puntos
+            </span>
+          </div>
+
+          <input
+            id="redeem-points-range"
+            type="range"
+            min={minPts}
+            max={availablePoints}
+            step={1}
+            value={clampedPoints}
+            onChange={(e) => setSelectedPoints(Number(e.target.value))}
+            className="w-full accent-[#C8437B] cursor-pointer"
+          />
+
+          <div className="grid grid-cols-3 gap-2">
+            {[
+              { label: `Mín (${minPts})`, val: minPts },
+              {
+                label: 'Mitad',
+                val: Math.max(minPts, Math.floor(availablePoints / 2)),
+              },
+              { label: 'Todos', val: availablePoints },
+            ].map((preset) => (
+              <button
+                key={preset.label}
+                type="button"
+                onClick={() => setSelectedPoints(preset.val)}
+                className={`min-h-[38px] px-2 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer transition-colors tabular-nums ${
+                  clampedPoints === preset.val
+                    ? 'bg-[#C8437B] text-white border-[#C8437B]'
+                    : 'bg-white text-[#3A1B12] border-[#ECDBD2] hover:border-[#C8437B]/50'
+                }`}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="rounded-xl bg-[#FFF7F3] border border-[#F2DFD5] p-3 text-xs space-y-1">
+            <p className="font-bold text-[#3A1B12] tabular-nums">
+              Descuento a reservar: {formatCop(selectedCopDiscount, true)}
+            </p>
+            <p className="text-[#765A51] tabular-nums">
+              Aplica en compras desde {formatCop(recommendedMinOrder, true)} (tope {settings.maxRedeemDiscountPercent}% del valor en productos).
+            </p>
+          </div>
+
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={() => void handleGenerateCode()}
+            className="dulzara-btn-berry dulzara-cta-shine w-full min-h-[48px] px-5 py-2.5 rounded-full text-sm font-semibold disabled:opacity-60 cursor-pointer"
+          >
+            {submitting
+              ? 'Reservando puntos...'
+              : `Generar código por ${clampedPoints} puntos`}
+          </button>
         </div>
-      </div>
+      ) : (
+        <div className="dulzara-card rounded-2xl p-4 space-y-1.5">
+          <p className="text-sm font-bold text-[#3A1B12]">
+            Aún te faltan {Math.max(0, minPts - availablePoints)} puntos para generar un código
+          </p>
+          <p className="text-xs text-[#765A51] leading-relaxed tabular-nums">
+            Puedes canjear desde {minPts} puntos ({formatCop(calculatePointsCopValue(minPts, settings.copValuePerPoint), true)}) en pedidos desde {formatCop(settings.minRedeemOrderCop, true)}.
+          </p>
+        </div>
+      )}
 
-      {/* Clear 3-point summary */}
+      {/* Clear dynamic summary */}
       <div className="dulzara-honey-card rounded-2xl p-4 space-y-1.5 text-xs text-[#785447] leading-relaxed">
-        <p className="font-bold text-[#3B180A]">Condiciones claras:</p>
+        <p className="font-bold text-[#3B180A]">Condiciones del canje:</p>
         <p className="tabular-nums">
-          · Mínimo {settings.minRedeemPoints} puntos en compras desde {formatCop(settings.minRedeemOrderCop, true)}.
+          · Mínimo {settings.minRedeemPoints} {formatPointsWord(settings.minRedeemPoints)} en compras desde {formatCop(settings.minRedeemOrderCop, true)}.
         </p>
         <p className="tabular-nums">
-          · Hasta {settings.maxRedeemDiscountPercent}% de descuento por compra (sin domicilios).
+          · Descuento máximo del {settings.maxRedeemDiscountPercent}% sobre el valor de productos (sin domicilio).
         </p>
-        <p>
-          ·{' '}
-          {settings.pointsModuleEnabled
-            ? 'Canjes activos: presenta tu ID al confirmar tu pedido por WhatsApp.'
-            : 'El generador automático de códigos de canje se activará próximamente. Tu saldo real se mantiene protegido.'}
+        <p className="tabular-nums">
+          · Tus puntos se reservan {expiryHoursLabel} y solo se descuentan cuando Dulzara confirma tu pedido. Si no los usas, puedes liberarlos aquí mismo.
         </p>
+        {settings.maxRedemptionsPerMonth && settings.maxRedemptionsPerMonth > 0 ? (
+          <p className="tabular-nums">
+            · Tope mensual: hasta {settings.maxRedemptionsPerMonth}{' '}
+            {settings.maxRedemptionsPerMonth === 1 ? 'canje' : 'canjes'} por mes.
+          </p>
+        ) : null}
+        {settings.redemptionCompatibleWithPromos === false && (
+          <p>· No acumulable con pedidos promocionales.</p>
+        )}
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
-        <a
-          href={whatsappHelpUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="dulzara-btn-cocoa dulzara-cta-shine min-h-[46px] px-4 py-2.5 rounded-full text-sm font-semibold inline-flex items-center justify-center gap-2"
-        >
-          <MessageCircle className="w-4 h-4" strokeWidth={2} aria-hidden="true" />
-          Pedir por WhatsApp
-        </a>
-        <a
-          href={settings.storeUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="dulzara-btn-outline min-h-[46px] px-4 py-2.5 rounded-2xl text-sm font-bold inline-flex items-center justify-center gap-1.5"
-        >
-          Ir a Dulzara Store
-          <ArrowUpRight className="w-4 h-4" strokeWidth={2} aria-hidden="true" />
-        </a>
-      </div>
-
-      <p className="text-center text-xs font-semibold text-[#785447]">
-        Tu ID de miembro: <strong className="font-bold text-[#3B180A]">{memberCode}</strong>
-      </p>
+      {loadingList && (
+        <p className="text-center text-xs text-[#785447]">Verificando reservas...</p>
+      )}
     </BottomSheet>
   );
 }
@@ -296,6 +520,7 @@ export function UsePointsSheet({
 export function EarnPointsSheet({
   open,
   onClose,
+  displayName,
   memberCode,
   copiedCode,
   onCopyMemberCode,
@@ -304,70 +529,102 @@ export function EarnPointsSheet({
 }: {
   open: boolean;
   onClose: () => void;
+  displayName: string;
   memberCode: string;
   copiedCode: boolean;
   onCopyMemberCode: () => void;
   onGoToBesties: () => void;
   settings: ProgramSettings;
 }) {
+  const shareIdUrl = buildMemberIdShareWhatsappUrl({
+    dulzaraWhatsapp: settings.whatsappNumber,
+    displayName,
+    memberCode,
+    brandName: settings.brandName,
+    storeName: settings.storeName,
+    messageTemplate: settings.whatsappDefaultMemberIdMessage,
+  });
+  const showWhatsappShare =
+    settings.whatsappEnabled !== false && Boolean(settings.whatsappNumber?.trim());
+  const showStoreLink =
+    settings.storeLinkEnabled !== false && Boolean(settings.storeUrl?.trim());
+  const storeName = settings.storeName || 'Dulzara Store';
+  const earnSummary = getEarnRateSummary(settings);
+  const bestiesSummary = getBestiesRateSummary(settings);
+
   return (
     <BottomSheet
       open={open}
       onClose={onClose}
       title="Cómo ganar más puntos"
-      subtitle="Tres maneras simples de sumar en tu cuenta"
+      subtitle="Maneras simples de sumar en tu cuenta"
     >
-      {/* Member ID Quick Copy Card */}
-      <div className="dulzara-points-card rounded-2xl p-4 flex items-center justify-between gap-3">
-        <div>
-          <p className="text-xs font-bold text-[#9A3362]">Tu ID personal Dulzara</p>
-          <p className="font-display text-lg font-bold text-[#3B180A] mt-0.5">{memberCode}</p>
-          <p className="text-xs text-[#785447] mt-0.5">
-            Compártelo al comprar en tienda o WhatsApp
-          </p>
+      {/* Member ID Quick Copy + WhatsApp Share Card */}
+      <div className="dulzara-points-card rounded-2xl p-4 space-y-3">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <p className="text-xs font-bold text-[#9A3362]">Tu ID personal {settings.brandName}</p>
+            <p className="font-display text-lg font-bold text-[#3B180A] mt-0.5">{memberCode}</p>
+            <p className="text-xs text-[#785447] mt-0.5">
+              Compártelo por WhatsApp después de tu compra
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onCopyMemberCode}
+            className="dulzara-btn-white min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+          >
+            {copiedCode ? (
+              <>
+                <Check className="w-4 h-4 text-[#1B7448]" aria-hidden="true" />
+                Copiado
+              </>
+            ) : (
+              <>
+                <Copy className="w-4 h-4 text-[#D44785]" aria-hidden="true" />
+                Copiar ID
+              </>
+            )}
+          </button>
         </div>
-        <button
-          type="button"
-          onClick={onCopyMemberCode}
-          className="dulzara-btn-white min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
-        >
-          {copiedCode ? (
-            <>
-              <Check className="w-4 h-4 text-[#1B7448]" aria-hidden="true" />
-              Copiado
-            </>
-          ) : (
-            <>
-              <Copy className="w-4 h-4 text-[#D44785]" aria-hidden="true" />
-              Copiar ID
-            </>
-          )}
-        </button>
+        {showWhatsappShare && (
+          <a
+            href={shareIdUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="dulzara-btn-white w-full min-h-[42px] px-4 py-2 rounded-full text-xs font-semibold inline-flex items-center justify-center gap-2"
+          >
+            <MessageCircle className="w-4 h-4 text-[#1E754B]" strokeWidth={2} aria-hidden="true" />
+            Enviar mi ID por WhatsApp
+          </a>
+        )}
       </div>
 
-      {/* 3 Colorful Ways to Earn */}
+      {/* Dynamic Ways to Earn */}
       <div className="space-y-2.5">
         <div className="bg-[#FFF0F6] border border-[#F6C8DD] rounded-2xl p-4 flex items-start gap-3.5">
           <ShoppingBag className="w-5 h-5 text-[#D44785] shrink-0 mt-0.5" strokeWidth={2} aria-hidden="true" />
           <div className="min-w-0">
             <p className="text-sm font-bold text-[#3B180A]">1. Compra tus favoritos</p>
             <p className="text-xs text-[#785447] mt-0.5 leading-relaxed tabular-nums">
-              Recibes 1 DulziPoint por cada {formatCop(settings.copPerPoint)} pagados en productos elegibles.
+              Recibes {earnSummary.label} pagados en productos elegibles ({formatCop(settings.copValuePerPoint, true)} por punto).
             </p>
           </div>
         </div>
 
-        <div className="dulzara-honey-card rounded-2xl p-4 flex items-start gap-3.5">
-          <Sparkles className="w-5 h-5 text-[#A56810] shrink-0 mt-0.5" strokeWidth={2} aria-hidden="true" />
-          <div className="min-w-0">
-            <p className="text-sm font-bold text-[#3B180A] tabular-nums">
-              2. Bono de bienvenida (+{settings.welcomeBonusPoints} puntos)
-            </p>
-            <p className="text-xs text-[#785447] mt-0.5 leading-relaxed">
-              Se suma automáticamente al confirmarse tu primera compra elegible.
-            </p>
+        {settings.welcomeBonusPoints > 0 && (
+          <div className="dulzara-honey-card rounded-2xl p-4 flex items-start gap-3.5">
+            <Sparkles className="w-5 h-5 text-[#A56810] shrink-0 mt-0.5" strokeWidth={2} aria-hidden="true" />
+            <div className="min-w-0">
+              <p className="text-sm font-bold text-[#3B180A] tabular-nums">
+                2. Bono de bienvenida (+{settings.welcomeBonusPoints} {formatPointsWord(settings.welcomeBonusPoints)})
+              </p>
+              <p className="text-xs text-[#785447] mt-0.5 leading-relaxed">
+                Se suma automáticamente al confirmarse tu primera compra elegible.
+              </p>
+            </div>
           </div>
-        </div>
+        )}
 
         <button
           type="button"
@@ -380,24 +637,28 @@ export function EarnPointsSheet({
           <HeartHandshake className="w-5 h-5 text-[#C75930] shrink-0 mt-0.5" strokeWidth={2} aria-hidden="true" />
           <div className="min-w-0 flex-1">
             <p className="text-sm font-bold text-[#3B180A] tabular-nums">
-              3. Invita a una amiga (+{settings.referralReferrerPoints} puntos)
+              {settings.welcomeBonusPoints > 0 ? '3.' : '2.'} Dulzara Besties e invitaciones
             </p>
-            <p className="text-xs text-[#785447] mt-0.5 leading-relaxed">
-              Toca aquí para ver tu código Dulzara Besties y compartirlo por WhatsApp.
+            <p className="text-xs text-[#785447] mt-0.5 leading-relaxed tabular-nums">
+              {settings.bestiesRecurringEnabled !== false
+                ? `Conecta con ${bestiesSummary.maxConnectionsLabel} (${bestiesSummary.label}) y gana +${settings.referralReferrerPoints} ${formatPointsWord(settings.referralReferrerPoints)} por cada amiga nueva.`
+                : `Invita amigas nuevas y recibe +${settings.referralReferrerPoints} ${formatPointsWord(settings.referralReferrerPoints)} en su primera compra elegible.`}
             </p>
           </div>
         </button>
       </div>
 
-      <a
-        href={settings.storeUrl}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="dulzara-btn-berry dulzara-cta-shine w-full min-h-[48px] px-5 py-2.5 rounded-full text-sm font-semibold inline-flex items-center justify-center gap-1.5"
-      >
-        Ir a comprar en Dulzara Store
-        <ArrowUpRight className="w-4 h-4" strokeWidth={2} aria-hidden="true" />
-      </a>
+      {showStoreLink && (
+        <a
+          href={settings.storeUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="dulzara-btn-berry dulzara-cta-shine w-full min-h-[48px] px-5 py-2.5 rounded-full text-sm font-semibold inline-flex items-center justify-center gap-1.5"
+        >
+          Ir a comprar en {storeName}
+          <ArrowUpRight className="w-4 h-4" strokeWidth={2} aria-hidden="true" />
+        </a>
+      )}
     </BottomSheet>
   );
 }
@@ -410,6 +671,7 @@ export function LevelsSheet({
   tierProgress,
   tiersEnabled,
   tiers = DEFAULT_TIERS,
+  settings,
 }: {
   open: boolean;
   onClose: () => void;
@@ -423,7 +685,10 @@ export function LevelsSheet({
   };
   tiersEnabled: boolean;
   tiers?: LoyaltyTier[];
+  settings?: ProgramSettings;
 }) {
+  const evalMonths = settings?.tierEvaluationMonths ?? 12;
+  const evalLabel = `${evalMonths} ${evalMonths === 1 ? 'mes' : 'meses'}`;
   return (
     <BottomSheet
       open={open}
@@ -431,8 +696,8 @@ export function LevelsSheet({
       title="Niveles Dulzara"
       subtitle={
         tiersEnabled
-          ? 'Evoluciona con tus compras de los últimos 12 meses'
-          : 'Todas iniciamos en Dulzara Sweet durante la etapa inicial'
+          ? `Evoluciona con tus compras elegibles de los últimos ${evalLabel}`
+          : `Todas iniciamos en ${tiers[0]?.name || 'Dulzara Sweet'} durante la etapa inicial`
       }
     >
       <div className="dulzara-lilac-card rounded-2xl p-5 flex items-start justify-between gap-4">
@@ -442,7 +707,7 @@ export function LevelsSheet({
             {tierProgress.currentTier.name}
           </p>
           <p className="text-xs font-semibold text-[#785447] tabular-nums mt-1">
-            Compras 12 meses: {formatCop(qualifyingSpend, true)}
+            Compras ({evalLabel}): {formatCop(qualifyingSpend, true)}
           </p>
         </div>
         <Gem className="w-6 h-6 text-[#6E45A6] shrink-0" strokeWidth={2} aria-hidden="true" />
@@ -479,6 +744,9 @@ export function LevelsSheet({
               : idx === 1
                 ? 'dulzara-honey-card'
                 : 'dulzara-lilac-card';
+          const displayBenefits = settings
+            ? buildDynamicTierDisplayBenefits(tier, settings)
+            : tier.benefits;
           return (
             <div
               key={tier.tierId}
@@ -497,7 +765,7 @@ export function LevelsSheet({
                 </span>
               </div>
               <ul className="space-y-1 text-xs text-[#785447]">
-                {tier.benefits.map((b) => (
+                {displayBenefits.map((b) => (
                   <li key={b} className="leading-relaxed">
                     · {b}
                   </li>

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { sendEmailVerification } from 'firebase/auth';
 import { DocumentData, QueryDocumentSnapshot } from 'firebase/firestore';
 import {
@@ -8,13 +8,14 @@ import {
   Bell,
   Check,
   CheckCircle2,
-  ChevronDown,
   ChevronRight,
+  Clock,
   Copy,
   Gem,
   Gift,
   HeartHandshake,
   Home,
+  Mail,
   MessageCircle,
   ShieldCheck,
   ShoppingBag,
@@ -29,10 +30,12 @@ import {
   NotificationsSheet,
   UsePointsSheet,
 } from '../components/member/MemberActionSheets';
+import { BestiesHub } from '../components/member/BestiesHub';
 import { ProfileSection } from '../components/member/ProfileSection';
 import { useAuth } from '../context/AuthContext';
 import { formatFriendlyFirebaseError } from '../lib/firebase';
 import {
+  acceptUpdatedTermsVersion,
   fetchMemberNotificationsPage,
   fetchMemberOrdersPage,
   fetchMemberReferralsPage,
@@ -46,15 +49,19 @@ import {
   ReferralRecord,
 } from '../types/loyalty';
 import {
-  buildWhatsappContactUrl,
+  buildBusinessWhatsappUrl,
+  getActiveSocialChannels,
+  isSafeHttpOrAssetUrl,
+} from '../utils/businessProfile';
+import {
   calculatePointsCopValue,
   computeTierProgress,
-  DEFAULT_TIERS,
   formatCop,
-  getTierLabel,
+  getEffectiveTiers,
+  getTierLabelFromSettings,
+  LEGAL_DOC_VERSION,
 } from '../utils/loyaltyRules';
 import {
-  buildBestiesShareUrl,
   computeRewardMilestone,
 } from '../utils/rewardUiHelpers';
 
@@ -74,6 +81,8 @@ const APP_TABS: {
 
 export function MemberDashboard() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const initialBestieCode = (searchParams.get('bestie') || '').trim().toUpperCase();
   const {
     user,
     authReady,
@@ -83,9 +92,10 @@ export function MemberDashboard() {
     needsOnboarding,
     isAdmin,
     settings,
+    refreshMemberData,
   } = useAuth();
 
-  const [activeTab, setActiveTab] = useState<AppTab>('inicio');
+  const [activeTab, setActiveTab] = useState<AppTab>(initialBestieCode ? 'besties' : 'inicio');
 
   // On-demand action sheets
   const [benefitsOpen, setBenefitsOpen] = useState(false);
@@ -93,12 +103,11 @@ export function MemberDashboard() {
   const [earnPointsOpen, setEarnPointsOpen] = useState(false);
   const [levelsOpen, setLevelsOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
-  const [showBestiesSteps, setShowBestiesSteps] = useState(false);
 
   // Copy & verification feedback states
   const [copiedMemberCode, setCopiedMemberCode] = useState(false);
-  const [copiedBestieCode, setCopiedBestieCode] = useState(false);
   const [verificationNotice, setVerificationNotice] = useState('');
+  const [acceptingTerms, setAcceptingTerms] = useState(false);
 
   // Strict on-demand, cursor-paginated Firestore states (zero unnecessary reads)
   const [transactions, setTransactions] = useState<PointsTransaction[]>([]);
@@ -217,6 +226,9 @@ export function MemberDashboard() {
   useEffect(() => {
     if (!authReady || !user || !profile) return;
     setSectionError('');
+    if (!notifLoaded) {
+      void loadNotifications(null);
+    }
     if (activeTab === 'rewards' && !txLoaded) {
       void loadTransactions(null);
     } else if (activeTab === 'compras' && !ordersLoaded) {
@@ -229,9 +241,11 @@ export function MemberDashboard() {
     authReady,
     user,
     profile,
+    notifLoaded,
     txLoaded,
     ordersLoaded,
     refLoaded,
+    loadNotifications,
     loadTransactions,
     loadOrders,
     loadReferrals,
@@ -244,12 +258,17 @@ export function MemberDashboard() {
     }
   };
 
+  const resolvedBrandLogo =
+    settings.logoUrl && isSafeHttpOrAssetUrl(settings.logoUrl)
+      ? settings.logoUrl
+      : OFFICIAL_DULZARA_LOGO;
+
   if (!authReady || memberLoading || !user || !profile) {
     return (
       <div className="min-h-screen bg-[#FFF9F5] flex flex-col items-center justify-center p-6 text-center gap-3">
         <img
-          src={OFFICIAL_DULZARA_LOGO}
-          alt="Dulzara Rewards"
+          src={resolvedBrandLogo}
+          alt={settings.brandName}
           referrerPolicy="no-referrer"
           className="h-16 w-auto object-contain"
         />
@@ -260,6 +279,7 @@ export function MemberDashboard() {
 
   const availablePoints = loyaltyAccount?.availablePoints ?? 0;
   const pendingPoints = loyaltyAccount?.pendingPoints ?? 0;
+  const reservedPoints = loyaltyAccount?.reservedPoints ?? 0;
   const qualifyingSpend = loyaltyAccount?.qualifyingSpend12mCop ?? 0;
   const currentTierId = loyaltyAccount?.tierId ?? 'sweet';
   const copEquivalence = calculatePointsCopValue(
@@ -267,42 +287,48 @@ export function MemberDashboard() {
     settings.copValuePerPoint
   );
   const milestone = computeRewardMilestone(availablePoints, settings);
-  const tierProgress = computeTierProgress(qualifyingSpend, DEFAULT_TIERS);
+  const effectiveTiers = getEffectiveTiers(settings);
+  const tierProgress = computeTierProgress(qualifyingSpend, effectiveTiers);
+  const activeTermsVersion = settings.termsVersion || LEGAL_DOC_VERSION;
+  const needsTermsReacceptance = Boolean(
+    settings.requireTermsReacceptance &&
+      profile.acceptedTermsVersion !== activeTermsVersion
+  );
   const firstName = profile.displayName.split(' ')[0] || profile.displayName;
-  const referralRewardCop = calculatePointsCopValue(
-    settings.referralReferrerPoints,
-    settings.copValuePerPoint
-  );
-  const appOrigin =
-    typeof window !== 'undefined' ? window.location.origin : 'https://dulzara.vercel.app';
-  const bestiesWhatsappUrl = buildBestiesShareUrl({
-    referralCode: loyaltyAccount?.referralCode,
+  const storeName = settings.storeName || 'Dulzara Store';
+  const showStoreLink =
+    settings.storeLinkEnabled !== false && Boolean(settings.storeUrl?.trim());
+  const whatsappHelpUrl = buildBusinessWhatsappUrl(settings, 'member_help', {
+    displayName: profile.displayName,
     memberCode: profile.memberCode,
-    appOrigin,
-    discountCop: settings.referralNewCustomerDiscountCop,
   });
-  const whatsappHelpUrl = buildWhatsappContactUrl(
-    settings.whatsappNumber,
-    `Hola Dulzara, soy ${profile.displayName} (Miembro ${profile.memberCode}) y quiero ayuda con Dulzara Rewards.`
-  );
+  const showWhatsappHelp =
+    settings.whatsappEnabled !== false && Boolean(whatsappHelpUrl);
+  const showSupportEmail =
+    settings.supportEmailEnabled !== false && Boolean(settings.supportEmail?.trim());
+  const activeSocials = getActiveSocialChannels(settings);
   const unreadNotifsCount = notifications.filter((n) => !n.read).length;
+  const celebrationNotif = notifications.find(
+    (n) =>
+      !n.read &&
+      (n.type === 'points_available' ||
+        n.type === 'referral' ||
+        n.type === 'bestie_request' ||
+        n.type === 'bestie_connected' ||
+        n.type === 'bestie_reward' ||
+        n.type === 'bestie_cap_reached' ||
+        n.type === 'tier' ||
+        n.type === 'redemption' ||
+        n.type === 'benefit' ||
+        n.type === 'program_update' ||
+        n.type === 'birthday')
+  );
 
   const handleCopyMemberCode = async () => {
     try {
       await navigator.clipboard.writeText(profile.memberCode);
       setCopiedMemberCode(true);
       window.setTimeout(() => setCopiedMemberCode(false), 2000);
-    } catch {
-      // Clipboard fallback not critical
-    }
-  };
-
-  const handleCopyBestieCode = async () => {
-    const codeToCopy = loyaltyAccount?.referralCode || profile.memberCode;
-    try {
-      await navigator.clipboard.writeText(codeToCopy);
-      setCopiedBestieCode(true);
-      window.setTimeout(() => setCopiedBestieCode(false), 2000);
     } catch {
       // Clipboard fallback not critical
     }
@@ -326,6 +352,22 @@ export function MemberDashboard() {
       );
     } catch (err) {
       setSectionError(formatFriendlyFirebaseError(err));
+    }
+  };
+
+  const handleAcceptUpdatedTerms = async () => {
+    setAcceptingTerms(true);
+    setSectionError('');
+    try {
+      await acceptUpdatedTermsVersion({
+        uid: user.uid,
+        termsVersion: activeTermsVersion,
+      });
+      await refreshMemberData();
+    } catch (err) {
+      setSectionError(formatFriendlyFirebaseError(err));
+    } finally {
+      setAcceptingTerms(false);
     }
   };
 
@@ -370,6 +412,12 @@ export function MemberDashboard() {
       {/* Main Breathable Canvas */}
       <main className="flex-1 pb-24 sm:pb-28">
         <div className="max-w-[960px] mx-auto px-5 sm:px-8 pt-6 sm:pt-9">
+          {settings.publicAnnouncementActive && settings.publicAnnouncementText?.trim() && (
+            <div className="mb-4 px-4 py-3 rounded-2xl bg-[#3A1B12] text-[#FFF8F4] text-xs sm:text-sm font-medium flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-[#F8BBD6] shrink-0" aria-hidden="true" />
+              <span>{settings.publicAnnouncementText.trim()}</span>
+            </div>
+          )}
           {/* Email Verification Reminder */}
           {!user.emailVerified && (
             <div className="mb-4 p-3.5 sm:p-4 rounded-2xl dulzara-honey-card flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
@@ -388,6 +436,31 @@ export function MemberDashboard() {
                 className="dulzara-btn-white min-h-[36px] px-3.5 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
               >
                 Reenviar correo
+              </button>
+            </div>
+          )}
+
+          {/* Dynamic Terms Version Re-Acceptance Notice */}
+          {needsTermsReacceptance && (
+            <div className="mb-4 p-4 rounded-2xl bg-[#FFF0F6] border border-[#F5CEE0] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="text-xs sm:text-sm text-[#3A1B12] space-y-0.5">
+                <p className="font-bold">
+                  Actualizamos las condiciones del club (versión {activeTermsVersion})
+                </p>
+                <p className="text-xs text-[#765A51] leading-relaxed">
+                  Los cambios aplican solo a futuras compras y no afectan tus puntos acumulados.{' '}
+                  <Link to="/terminos" className="font-semibold text-[#C8437B] underline">
+                    Ver términos actualizados
+                  </Link>
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={acceptingTerms}
+                onClick={() => void handleAcceptUpdatedTerms()}
+                className="dulzara-btn-berry min-h-[38px] px-4 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+              >
+                {acceptingTerms ? 'Guardando...' : 'Aceptar condiciones vigentes'}
               </button>
             </div>
           )}
@@ -415,6 +488,32 @@ export function MemberDashboard() {
                 </p>
               </div>
 
+              {/* Discrete Celebration Banner on New Points, Referral, or Tier Unlock */}
+              {celebrationNotif && (
+                <div className="dulzara-mint-card rounded-[22px] p-4 flex items-start justify-between gap-3 animate-view-in">
+                  <div className="flex items-start gap-3 min-w-0">
+                    <span className="w-9 h-9 rounded-xl bg-white/90 text-[#C8437B] flex items-center justify-center shrink-0">
+                      <Sparkles className="w-4 h-4" strokeWidth={2} aria-hidden="true" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold text-[#3A1B12] leading-snug">
+                        {celebrationNotif.title}
+                      </p>
+                      <p className="text-xs text-[#594741] mt-0.5 leading-relaxed">
+                        {celebrationNotif.body}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleMarkRead(celebrationNotif.id)}
+                    className="dulzara-btn-white min-h-[34px] px-3 py-1 rounded-full text-xs font-semibold shrink-0 cursor-pointer"
+                  >
+                    ¡Gracias!
+                  </button>
+                </div>
+              )}
+
               {/* Protagonist Dulzara Silk Points Card */}
               <section className="dulzara-points-card rounded-[28px] p-5 sm:p-7 space-y-5">
                 <div className="flex items-start justify-between gap-4">
@@ -423,20 +522,21 @@ export function MemberDashboard() {
                       Tu saldo DulziPoints
                     </p>
                     <p className="font-display text-[2.35rem] sm:text-5xl font-semibold text-[#3A1B12] tabular-nums tracking-[-0.015em] leading-none pt-0.5">
-                      {availablePoints} puntos
+                      {availablePoints} {availablePoints === 1 ? 'punto' : 'puntos'}
                     </p>
                     <p className="text-sm font-medium text-[#765A51] tabular-nums pt-1">
                       Valen{' '}
                       <span className="font-bold text-[#C8437B]">
                         {formatCop(copEquivalence, true)}
                       </span>
+                      {reservedPoints > 0 ? ` · ${reservedPoints} reservados` : ''}
                       {pendingPoints > 0 ? ` · +${pendingPoints} pendientes` : ''}
                     </p>
                   </div>
 
                   <img
-                    src={OFFICIAL_DULZARA_LOGO}
-                    alt="Dulzara"
+                    src={resolvedBrandLogo}
+                    alt={settings.brandName}
                     referrerPolicy="no-referrer"
                     className="h-11 sm:h-14 w-auto object-contain shrink-0"
                   />
@@ -491,25 +591,16 @@ export function MemberDashboard() {
 
                   <button
                     type="button"
-                    onClick={handleCopyMemberCode}
+                    onClick={() => setEarnPointsOpen(true)}
                     className="dulzara-btn-white sm:flex-1 min-h-[44px] sm:min-h-[48px] px-5 py-2.5 rounded-full text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
                   >
-                    {copiedMemberCode ? (
-                      <>
-                        <Check className="w-4 h-4 text-[#1E754B] shrink-0" aria-hidden="true" />
-                        <span>ID copiado</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3.5 h-3.5 text-[#C8437B] shrink-0" aria-hidden="true" />
-                        <span>Mi ID: {profile.memberCode}</span>
-                      </>
-                    )}
+                    <Sparkles className="w-3.5 h-3.5 text-[#C8437B] shrink-0" aria-hidden="true" />
+                    <span>Ganar más puntos</span>
                   </button>
                 </div>
               </section>
 
-              {/* Two Serene Quick-Access Cards (Spacious 2-Column on Tablet/Desktop, Airy Cards on Mobile) */}
+              {/* Two Serene Quick-Access Cards */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 sm:gap-4">
                 <button
                   type="button"
@@ -525,33 +616,36 @@ export function MemberDashboard() {
                         Dulzara Besties
                       </p>
                       <p className="text-[13px] sm:text-sm text-[#765A51] leading-snug mt-0.5">
-                        Invita amigas y gana +{settings.referralReferrerPoints} puntos.
+                        Conecta con tus Besties o invita amigas y suma puntos.
                       </p>
                     </div>
                   </div>
                   <ChevronRight className="w-5 h-5 text-[#C05D39] shrink-0 sm:hidden" aria-hidden="true" />
                 </button>
 
-                <button
-                  type="button"
-                  onClick={() => setBenefitsOpen(true)}
-                  className="dulzara-honey-card dulzara-interactive rounded-[24px] p-5 text-left flex items-center sm:items-start sm:flex-col justify-between gap-4 cursor-pointer"
-                >
-                  <div className="flex items-center sm:items-start sm:flex-col gap-3.5 min-w-0">
-                    <div className="w-10 h-10 rounded-2xl bg-white/90 flex items-center justify-center text-[#9E6B18] shrink-0">
-                      <Gift className="w-5 h-5" strokeWidth={1.8} aria-hidden="true" />
+                {showStoreLink && (
+                  <a
+                    href={settings.storeUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="dulzara-honey-card dulzara-interactive rounded-[24px] p-5 text-left flex items-center sm:items-start sm:flex-col justify-between gap-4"
+                  >
+                    <div className="flex items-center sm:items-start sm:flex-col gap-3.5 min-w-0">
+                      <div className="w-10 h-10 rounded-2xl bg-white/90 flex items-center justify-center text-[#9E6B18] shrink-0">
+                        <ShoppingBag className="w-5 h-5" strokeWidth={1.8} aria-hidden="true" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="font-display text-[17px] sm:text-lg font-semibold text-[#3A1B12]">
+                          Ir a {storeName}
+                        </p>
+                        <p className="text-[13px] sm:text-sm text-[#765A51] leading-snug mt-0.5">
+                          Explora maquillaje y pide por WhatsApp.
+                        </p>
+                      </div>
                     </div>
-                    <div className="min-w-0">
-                      <p className="font-display text-[17px] sm:text-lg font-semibold text-[#3A1B12]">
-                        Mis beneficios
-                      </p>
-                      <p className="text-[13px] sm:text-sm text-[#765A51] leading-snug mt-0.5">
-                        Cómo sumar y usar tus puntos.
-                      </p>
-                    </div>
-                  </div>
-                  <ChevronRight className="w-5 h-5 text-[#9E6B18] shrink-0 sm:hidden" aria-hidden="true" />
-                </button>
+                    <ArrowUpRight className="w-5 h-5 text-[#9E6B18] shrink-0 sm:hidden" aria-hidden="true" />
+                  </a>
+                )}
               </div>
 
               {/* Soft Orchid Lilac Level Progress Card */}
@@ -624,7 +718,7 @@ export function MemberDashboard() {
                     onClick={() => setLevelsOpen(true)}
                     className="dulzara-btn-white px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer shrink-0"
                   >
-                    {getTierLabel(currentTierId)}
+                    {getTierLabelFromSettings(currentTierId, settings)}
                   </button>
                 </div>
 
@@ -722,173 +816,20 @@ export function MemberDashboard() {
             </div>
           )}
 
-          {/* ==================== TAB 3: BESTIES ==================== */}
+          {/* ==================== TAB 3: BESTIES 2.0 ==================== */}
           {activeTab === 'besties' && (
-            <div key="besties" className="animate-view-in space-y-5">
-              <div className="space-y-1">
-                <h1 className="font-display text-2xl sm:text-[1.75rem] font-bold text-[#3B180A]">
-                  Dulzara Besties
-                </h1>
-                <p className="text-sm text-[#785447]">
-                  Comparte tu código con tus amigas y las dos ganan beneficios.
-                </p>
-              </div>
-
-              <section className="dulzara-peach-card rounded-[26px] p-5 sm:p-6 space-y-4">
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="bg-white/85 rounded-2xl p-4">
-                    <p className="text-xs font-bold text-[#D44785]">Tú recibes</p>
-                    <p className="font-display text-2xl font-semibold text-[#3A1B12] tabular-nums mt-0.5">
-                      +{settings.referralReferrerPoints} puntos
-                    </p>
-                    <p className="text-xs font-semibold text-[#785447] tabular-nums">
-                      {formatCop(referralRewardCop, true)}
-                    </p>
-                  </div>
-
-                  <div className="bg-white/85 rounded-2xl p-4">
-                    <p className="text-xs font-bold text-[#C75930]">Tu amiga recibe</p>
-                    <p className="font-display text-2xl font-bold text-[#3B180A] tabular-nums mt-0.5">
-                      {formatCop(settings.referralNewCustomerDiscountCop)}
-                    </p>
-                    <p className="text-xs font-semibold text-[#785447]">En su 1ª compra</p>
-                  </div>
-                </div>
-
-                {/* Personal Code Box */}
-                <div className="bg-white/95 rounded-2xl p-4 flex items-center justify-between gap-3 flex-wrap">
-                  <div>
-                    <p className="text-xs font-semibold text-[#785447]">
-                      {loyaltyAccount?.referralCode
-                        ? 'Tu código personal Bestie'
-                        : 'Se activará tras tu primera compra'}
-                    </p>
-                    <p className="font-display text-lg font-bold text-[#3B180A] mt-0.5">
-                      {loyaltyAccount?.referralCode || profile.memberCode}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleCopyBestieCode}
-                    className="dulzara-btn-outline min-h-[40px] px-4 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                  >
-                    {copiedBestieCode ? (
-                      <>
-                        <Check className="w-4 h-4 text-[#1B7448]" aria-hidden="true" />
-                        Copiado
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-4 h-4 text-[#D44785]" aria-hidden="true" />
-                        Copiar código
-                      </>
-                    )}
-                  </button>
-                </div>
-
-                <a
-                  href={bestiesWhatsappUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="dulzara-btn-cocoa dulzara-cta-shine w-full min-h-[48px] px-5 py-2.5 rounded-full text-sm font-semibold inline-flex items-center justify-center gap-2"
-                >
-                  <MessageCircle className="w-4 h-4" strokeWidth={2} aria-hidden="true" />
-                  Invitar por WhatsApp
-                </a>
-              </section>
-
-              {/* Collapsible How-It-Works */}
-              <div className="dulzara-card rounded-[22px] overflow-hidden">
-                <button
-                  type="button"
-                  aria-expanded={showBestiesSteps}
-                  onClick={() => setShowBestiesSteps((v) => !v)}
-                  className="w-full min-h-[52px] px-5 py-3 flex items-center justify-between gap-3 text-left text-sm font-bold text-[#3B180A] cursor-pointer"
-                >
-                  <span>¿Cómo funciona Dulzara Besties?</span>
-                  <ChevronDown
-                    className={`w-4 h-4 text-[#C75930] transition-transform ${
-                      showBestiesSteps ? 'rotate-180' : ''
-                    }`}
-                    aria-hidden="true"
-                  />
-                </button>
-                {showBestiesSteps && (
-                  <div className="px-5 pb-4 pt-2 border-t border-[#F2DFD5] space-y-2 text-sm text-[#785447] leading-relaxed">
-                    <p>1. Comparte tu código personal por WhatsApp.</p>
-                    <p className="tabular-nums">
-                      2. Tu amiga realiza su primera compra elegible desde {formatCop(settings.referralMinOrderCop)}.
-                    </p>
-                    <p>3. Al entregarse su pedido, tus puntos se acreditan automáticamente.</p>
-                    {profile.referredByCode && (
-                      <p className="pt-1 text-[#3B180A]">
-                        Te invitó el código: <strong className="font-bold">{profile.referredByCode}</strong>
-                      </p>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              {/* Real Paginated Referrals List */}
-              <section className="dulzara-card rounded-[24px] overflow-hidden">
-                <div className="px-5 py-4 border-b border-[#F2DFD5] flex items-center justify-between gap-2">
-                  <h2 className="font-display text-base font-bold text-[#3B180A]">
-                    Amigas invitadas
-                  </h2>
-                  <span className="text-xs font-bold text-[#785447] tabular-nums">
-                    {referrals.length}
-                  </span>
-                </div>
-
-                {sectionLoading && !refLoaded ? (
-                  <p className="p-8 text-center text-sm text-[#785447]">
-                    Cargando invitaciones...
-                  </p>
-                ) : referrals.length === 0 ? (
-                  <div className="p-8 text-center space-y-1.5">
-                    <p className="font-display text-base font-bold text-[#3B180A]">
-                      Aún no tienes amigas registradas
-                    </p>
-                    <p className="text-sm text-[#785447]">
-                      Comparte tu código arriba para empezar a sumar juntas.
-                    </p>
-                  </div>
-                ) : (
-                  <div className="divide-y divide-[#F2DFD5]">
-                    {referrals.map((ref) => (
-                      <div
-                        key={ref.id}
-                        className="px-5 py-4 flex items-center justify-between gap-3"
-                      >
-                        <div>
-                          <p className="text-sm font-bold text-[#3B180A]">
-                            {ref.referredDisplayLabel}
-                          </p>
-                          <p className="text-xs text-[#785447] mt-0.5">
-                            Estado: {ref.status}
-                          </p>
-                        </div>
-                        <span className="text-sm font-extrabold text-[#1E754B] tabular-nums">
-                          +{ref.rewardPoints} {ref.rewardPoints === 1 ? 'punto' : 'puntos'}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {refHasMore && (
-                  <div className="p-4 border-t border-[#F2DFD5] text-center">
-                    <button
-                      type="button"
-                      onClick={() => void loadReferrals(refCursor)}
-                      className="text-sm font-bold text-[#D44785] hover:underline min-h-[40px] px-4 cursor-pointer"
-                    >
-                      Ver más invitaciones
-                    </button>
-                  </div>
-                )}
-              </section>
-            </div>
+            <BestiesHub
+              profile={profile}
+              loyaltyAccount={loyaltyAccount}
+              settings={settings}
+              referrals={referrals}
+              refLoaded={refLoaded}
+              refHasMore={refHasMore}
+              sectionLoading={sectionLoading}
+              onLoadMoreReferrals={() => void loadReferrals(refCursor)}
+              onRefreshMember={refreshMemberData}
+              initialConnectCode={initialBestieCode}
+            />
           )}
 
           {/* ==================== TAB 4: COMPRAS ==================== */}
@@ -899,7 +840,7 @@ export function MemberDashboard() {
                   Mis compras
                 </h1>
                 <p className="text-sm text-[#785447]">
-                  Compra en Dulzara Store y consulta tus pedidos validados.
+                  Compra en {storeName} y consulta tus pedidos validados.
                 </p>
               </div>
 
@@ -930,15 +871,17 @@ export function MemberDashboard() {
                   </button>
                 </div>
 
-                <a
-                  href={settings.storeUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="dulzara-btn-berry dulzara-cta-shine w-full min-h-[48px] px-5 py-2.5 rounded-full text-sm font-semibold inline-flex items-center justify-center gap-1.5"
-                >
-                  Ir a Dulzara Store
-                  <ArrowUpRight className="w-4 h-4" strokeWidth={2} aria-hidden="true" />
-                </a>
+                {showStoreLink && (
+                  <a
+                    href={settings.storeUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="dulzara-btn-berry dulzara-cta-shine w-full min-h-[48px] px-5 py-2.5 rounded-full text-sm font-semibold inline-flex items-center justify-center gap-1.5"
+                  >
+                    Ir a {storeName}
+                    <ArrowUpRight className="w-4 h-4" strokeWidth={2} aria-hidden="true" />
+                  </a>
+                )}
               </div>
 
               {/* Real Paginated Orders History */}
@@ -1020,7 +963,7 @@ export function MemberDashboard() {
                     {profile.displayName}
                   </h1>
                   <p className="text-sm font-semibold text-[#785447] mt-0.5">
-                    {getTierLabel(currentTierId)} · {profile.memberCode}
+                    {getTierLabelFromSettings(currentTierId, settings)} · {profile.memberCode}
                   </p>
                 </div>
                 <button
@@ -1071,28 +1014,86 @@ export function MemberDashboard() {
                       <Gem className="w-4 h-4" strokeWidth={2} aria-hidden="true" />
                     </span>
                     <span className="text-sm font-bold text-[#3B180A]">
-                      Niveles y beneficios ({getTierLabel(currentTierId)})
+                      Niveles y beneficios ({getTierLabelFromSettings(currentTierId, settings)})
                     </span>
                   </span>
                   <ChevronRight className="w-4 h-4 text-[#9E7C70]" aria-hidden="true" />
                 </button>
 
-                <a
-                  href={whatsappHelpUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="w-full min-h-[56px] px-5 py-3 flex items-center justify-between gap-3 hover:bg-[#FFF9F5] transition-colors text-left"
-                >
-                  <span className="flex items-center gap-3">
-                    <span className="w-9 h-9 rounded-xl bg-[#E6F7EE] text-[#1B7448] flex items-center justify-center">
-                      <MessageCircle className="w-4 h-4" strokeWidth={2} aria-hidden="true" />
+                {showWhatsappHelp && (
+                  <a
+                    href={whatsappHelpUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full min-h-[56px] px-5 py-3 flex items-center justify-between gap-3 hover:bg-[#FFF9F5] transition-colors text-left"
+                  >
+                    <span className="flex items-center gap-3">
+                      <span className="w-9 h-9 rounded-xl bg-[#E6F7EE] text-[#1B7448] flex items-center justify-center">
+                        <MessageCircle className="w-4 h-4" strokeWidth={2} aria-hidden="true" />
+                      </span>
+                      <span className="text-sm font-bold text-[#3B180A]">
+                        Ayuda por WhatsApp
+                      </span>
                     </span>
-                    <span className="text-sm font-bold text-[#3B180A]">
-                      Ayuda por WhatsApp
+                    <ArrowUpRight className="w-4 h-4 text-[#9E7C70]" aria-hidden="true" />
+                  </a>
+                )}
+
+                {showSupportEmail && (
+                  <a
+                    href={`mailto:${settings.supportEmail}`}
+                    className="w-full min-h-[56px] px-5 py-3 flex items-center justify-between gap-3 hover:bg-[#FFF9F5] transition-colors text-left"
+                  >
+                    <span className="flex items-center gap-3 min-w-0">
+                      <span className="w-9 h-9 rounded-xl bg-[#FFF0F6] text-[#C8437B] flex items-center justify-center shrink-0">
+                        <Mail className="w-4 h-4" strokeWidth={2} aria-hidden="true" />
+                      </span>
+                      <span className="min-w-0">
+                        <span className="block text-sm font-bold text-[#3B180A]">
+                          Correo de atención al cliente
+                        </span>
+                        <span className="block text-xs text-[#785447] truncate">
+                          {settings.supportEmail}
+                        </span>
+                      </span>
                     </span>
-                  </span>
-                  <ArrowUpRight className="w-4 h-4 text-[#9E7C70]" aria-hidden="true" />
-                </a>
+                    <ArrowUpRight className="w-4 h-4 text-[#9E7C70] shrink-0" aria-hidden="true" />
+                  </a>
+                )}
+
+                {(settings.businessHours || settings.supportInfoText || activeSocials.length > 0) && (
+                  <div className="px-5 py-4 space-y-2.5 bg-[#FFFBF8]">
+                    {settings.businessHours && (
+                      <p className="text-xs text-[#5C3A2E] flex items-center gap-2">
+                        <Clock className="w-3.5 h-3.5 text-[#C8437B] shrink-0" aria-hidden="true" />
+                        <span>
+                          <strong>Horario:</strong> {settings.businessHours}
+                        </span>
+                      </p>
+                    )}
+                    {settings.supportInfoText && (
+                      <p className="text-xs text-[#785447] leading-relaxed">
+                        {settings.supportInfoText}
+                      </p>
+                    )}
+                    {activeSocials.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        {activeSocials.map((social) => (
+                          <a
+                            key={social.id}
+                            href={social.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-white border border-[#EFE2DB] text-xs font-semibold text-[#5C3A2E] hover:border-[#C8437B] hover:text-[#C8437B] transition-colors"
+                          >
+                            <span>{social.label}</span>
+                            <ArrowUpRight className="w-3 h-3" aria-hidden="true" />
+                          </a>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {isAdmin && (
                   <Link
@@ -1166,21 +1167,30 @@ export function MemberDashboard() {
         onOpenEarnPoints={() => setEarnPointsOpen(true)}
         onOpenLevels={() => setLevelsOpen(true)}
         storeUrl={settings.storeUrl}
+        storeName={storeName}
+        storeLinkEnabled={showStoreLink}
         minRedeemPoints={settings.minRedeemPoints}
       />
 
       <UsePointsSheet
         open={usePointsOpen}
         onClose={() => setUsePointsOpen(false)}
+        userId={user.uid}
+        displayName={profile.displayName}
         availablePoints={availablePoints}
+        reservedPoints={reservedPoints}
         settings={settings}
         memberCode={profile.memberCode}
-        whatsappHelpUrl={whatsappHelpUrl}
+        onPointsChanged={async () => {
+          await refreshMemberData();
+          setTxLoaded(false);
+        }}
       />
 
       <EarnPointsSheet
         open={earnPointsOpen}
         onClose={() => setEarnPointsOpen(false)}
+        displayName={profile.displayName}
         memberCode={profile.memberCode}
         copiedCode={copiedMemberCode}
         onCopyMemberCode={() => void handleCopyMemberCode()}
@@ -1195,6 +1205,8 @@ export function MemberDashboard() {
         qualifyingSpend={qualifyingSpend}
         tierProgress={tierProgress}
         tiersEnabled={settings.tiersEnabled}
+        tiers={effectiveTiers}
+        settings={settings}
       />
 
       <NotificationsSheet

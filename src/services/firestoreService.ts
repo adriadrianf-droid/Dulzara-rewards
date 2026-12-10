@@ -16,7 +16,7 @@ import {
   writeBatch,
   DocumentData,
 } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { auth, db, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
   AdminRole,
   AdminUserRecord,
@@ -28,13 +28,24 @@ import {
   ProgramSettings,
   ReferralRecord,
   SCHEMA_LIMITS,
+  SettingsHistoryRecord,
   UserProfile,
 } from '../types/loyalty';
 import {
+  buildProgramSettingsWritePayload,
   DEFAULT_PROGRAM_SETTINGS,
   generateMemberCode,
   LEGAL_DOC_VERSION,
+  normalizeProgramSettings,
+  safeBoundedInt,
 } from '../utils/loyaltyRules';
+import {
+  computeNameInitials,
+  formatPublicBestieName,
+  getColombiaMonthKey,
+} from '../utils/bestiesEngine';
+import { computeSettingsDiff } from '../utils/operationsEngine';
+import { validateProgramSettingsPayload } from '../utils/securityGuard';
 
 export interface PaginatedResult<T> {
   items: T[];
@@ -62,7 +73,8 @@ export function invalidateProgramSettingsCache() {
 }
 
 /**
- * Reads centralized public program configuration with 5-minute client caching.
+ * Reads centralized public program configuration with 5-minute client caching
+ * and automatic backward-compatible normalization for multi-Besties & all 6 config categories.
  */
 export async function fetchPublicProgramSettings(): Promise<ProgramSettings> {
   const now = Date.now();
@@ -71,16 +83,14 @@ export async function fetchPublicProgramSettings(): Promise<ProgramSettings> {
   }
 
   return dedupe('settings/public_program', async () => {
-    const path = 'settings/public_program';
     try {
       const snap = await getDoc(doc(db, 'settings', 'public_program'));
-      const data = snap.exists()
-        ? ({ ...DEFAULT_PROGRAM_SETTINGS, ...snap.data() } as ProgramSettings)
-        : DEFAULT_PROGRAM_SETTINGS;
+      const data = normalizeProgramSettings(
+        snap.exists() ? (snap.data() as Partial<ProgramSettings>) : null
+      );
       settingsCache = { data, expiresAt: Date.now() + CACHE_TTL_MS };
       return data;
     } catch {
-      // Fallback to default read-only values if public doc hasn't been initialized yet
       return DEFAULT_PROGRAM_SETTINGS;
     }
   });
@@ -114,7 +124,7 @@ export async function getLoyaltyAccount(uid: string): Promise<LoyaltyAccount | n
 
 /**
  * Atomically initializes a new member's profile, zero-balance loyaltyAccount,
- * and immutable Colombian Ley 1581 consent records in a single writeBatch.
+ * zero-PII Besties profile, and immutable Colombian Ley 1581 consent records.
  */
 export async function createInitialMemberRecords(params: {
   uid: string;
@@ -123,9 +133,11 @@ export async function createInitialMemberRecords(params: {
   whatsapp: string;
   marketingOptIn: boolean;
   referredByCode?: string;
+  termsVersion?: string;
 }): Promise<{ profile: UserProfile; account: LoyaltyAccount }> {
   const memberCode = generateMemberCode(params.uid);
   const now = serverTimestamp();
+  const effectiveTermsVersion = (params.termsVersion || LEGAL_DOC_VERSION).trim().slice(0, 32);
 
   const profilePayload: Record<string, unknown> = {
     uid: params.uid,
@@ -135,13 +147,30 @@ export async function createInitialMemberRecords(params: {
     whatsapp: params.whatsapp.trim().slice(0, SCHEMA_LIMITS.WHATSAPP_MAX),
     marketingOptIn: Boolean(params.marketingOptIn),
     preferences: [],
+    acceptedTermsVersion: effectiveTermsVersion,
     status: 'active',
     createdAt: now,
     updatedAt: now,
   };
 
-  if (params.referredByCode && params.referredByCode.trim()) {
-    profilePayload.referredByCode = params.referredByCode.trim().toUpperCase().slice(0, 24);
+  let resolvedReferrerUid: string | null = null;
+  const cleanRefCode = params.referredByCode
+    ? params.referredByCode.trim().toUpperCase().slice(0, 24)
+    : '';
+  if (cleanRefCode) {
+    profilePayload.referredByCode = cleanRefCode;
+    try {
+      const codeSnap = await getDoc(doc(db, 'referralCodes', cleanRefCode));
+      if (
+        codeSnap.exists() &&
+        codeSnap.data().active === true &&
+        codeSnap.data().userId !== params.uid
+      ) {
+        resolvedReferrerUid = String(codeSnap.data().userId);
+      }
+    } catch {
+      // Non-blocking: admin can still link referral manually before first purchase
+    }
   }
 
   const loyaltyPayload = {
@@ -167,7 +196,7 @@ export async function createInitialMemberRecords(params: {
     userId: params.uid,
     purpose: 'program_terms_and_data',
     granted: true,
-    version: LEGAL_DOC_VERSION,
+    version: effectiveTermsVersion,
     source: 'registration',
     createdAt: now,
   });
@@ -175,9 +204,51 @@ export async function createInitialMemberRecords(params: {
     userId: params.uid,
     purpose: 'commercial_marketing',
     granted: Boolean(params.marketingOptIn),
-    version: LEGAL_DOC_VERSION,
+    version: effectiveTermsVersion,
     source: 'registration',
     createdAt: now,
+  });
+
+  if (resolvedReferrerUid && cleanRefCode) {
+    batch.set(doc(db, 'referrals', `ref_${params.uid}`), {
+      referrerUserId: resolvedReferrerUid,
+      referredUserId: params.uid,
+      referralCode: cleanRefCode,
+      referredDisplayLabel:
+        params.displayName.trim().split(' ')[0].slice(0, 60) || 'Amiga Dulzara',
+      status: 'pending_first_order',
+      rewardPoints: 0,
+      createdAt: now,
+      updatedAt: now,
+    });
+  }
+
+  // Initialize zero-PII Besties directory & profile seamlessly
+  const publicBestieName = formatPublicBestieName(params.displayName);
+  const bestieInitials = computeNameInitials(params.displayName);
+  batch.set(doc(db, 'bestieDirectory', memberCode), {
+    code: memberCode,
+    userId: params.uid,
+    publicName: publicBestieName,
+    initials: bestieInitials,
+    active: true,
+    updatedAt: now,
+  });
+  batch.set(doc(db, 'bestieProfiles', params.uid), {
+    userId: params.uid,
+    personalCode: memberCode,
+    publicName: publicBestieName,
+    initials: bestieInitials,
+    activeConnectionId: '',
+    activeBestieUserId: '',
+    activeBestieName: '',
+    activeBestieInitials: '',
+    activeConnectionsCount: 0,
+    lifetimeBestiePointsEarned: 0,
+    currentMonthKey: getColombiaMonthKey(),
+    currentMonthBestiePointsEarned: 0,
+    unlinksCount: 0,
+    updatedAt: now,
   });
 
   try {
@@ -196,10 +267,40 @@ export async function createInitialMemberRecords(params: {
       referredByCode: profilePayload.referredByCode as string | undefined,
       marketingOptIn: Boolean(params.marketingOptIn),
       preferences: [],
+      acceptedTermsVersion: effectiveTermsVersion,
       status: 'active',
     },
     account: loyaltyPayload,
   };
+}
+
+/**
+ * Records explicit member acceptance of an updated terms version when required by admin.
+ */
+export async function acceptUpdatedTermsVersion(params: {
+  uid: string;
+  termsVersion: string;
+}): Promise<void> {
+  const cleanVersion = params.termsVersion.trim().slice(0, 32) || LEGAL_DOC_VERSION;
+  const now = serverTimestamp();
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'users', params.uid), {
+    acceptedTermsVersion: cleanVersion,
+    updatedAt: now,
+  });
+  batch.set(doc(db, 'consentRecords', `consent_${params.uid.slice(0, 16)}_terms_${Date.now()}`), {
+    userId: params.uid,
+    purpose: 'program_terms_and_data',
+    granted: true,
+    version: cleanVersion,
+    source: 'profile_update',
+    createdAt: now,
+  });
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${params.uid}`);
+  }
 }
 
 /**
@@ -213,6 +314,7 @@ export async function updateMemberProfileFields(params: {
   marketingOptIn: boolean;
   previousMarketingOptIn: boolean;
   preferences: string[];
+  termsVersion?: string;
 }): Promise<void> {
   const now = serverTimestamp();
   const batch = writeBatch(db);
@@ -239,7 +341,7 @@ export async function updateMemberProfileFields(params: {
       userId: params.uid,
       purpose: 'commercial_marketing',
       granted: Boolean(params.marketingOptIn),
-      version: LEGAL_DOC_VERSION,
+      version: (params.termsVersion || LEGAL_DOC_VERSION).trim().slice(0, 32),
       source: 'profile_update',
       createdAt: now,
     });
@@ -262,7 +364,9 @@ export async function submitAccountDeletionRequest(
     await updateDoc(doc(db, 'users', uid), {
       status: 'deletion_requested',
       deletionRequestedAt: now,
-      deletionReason: reason.trim().slice(0, SCHEMA_LIMITS.DELETION_REASON_MAX) || 'Solicitud voluntaria de la clienta',
+      deletionReason:
+        reason.trim().slice(0, SCHEMA_LIMITS.DELETION_REASON_MAX) ||
+        'Solicitud voluntaria de la clienta',
       updatedAt: now,
     });
   } catch (error) {
@@ -395,7 +499,6 @@ export async function markNotificationAsRead(notificationId: string): Promise<vo
 // ============================================================================
 
 export async function checkAdminDocument(uid: string): Promise<AdminUserRecord | null> {
-  const path = `admins/${uid}`;
   try {
     const snap = await getDoc(doc(db, 'admins', uid));
     if (!snap.exists()) return null;
@@ -484,61 +587,204 @@ export async function fetchAdminAuditLogsPage(
   }
 }
 
+async function verifySettingsUpdateWithServerIfAvailable(payload: {
+  previousSettings: ProgramSettings;
+  nextSettings: ProgramSettings;
+  reason: string;
+  restoredFromVersion?: number;
+}): Promise<void> {
+  const currentUser = auth.currentUser;
+  if (!currentUser) return;
+  try {
+    const token = await currentUser.getIdToken();
+    const res = await fetch('/api/settings/validate-update', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+    });
+    if (res.status === 404 || res.status === 405 || res.status === 503) {
+      return;
+    }
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      if (data?.error) {
+        throw new Error(String(data.error));
+      }
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message && !err.message.includes('fetch')) {
+      throw err;
+    }
+  }
+}
+
+/**
+ * Atomically saves the full 6-category ProgramSettings document, writes an immutable
+ * SettingsHistoryRecord snapshot for safe rollback, and logs both AuditLog & SecurityEvent.
+ */
 export async function saveProgramSettingsWithAudit(params: {
   settings: Omit<ProgramSettings, 'updatedAt' | 'updatedBy'>;
+  previousSettings?: ProgramSettings;
   actorUid: string;
   actorEmail: string;
   reason: string;
+  restoredFromVersion?: number;
 }): Promise<ProgramSettings> {
+  const cleanReason = params.reason.trim().slice(0, SCHEMA_LIMITS.AUDIT_REASON_MAX);
+  if (cleanReason.length < 3) {
+    throw new Error('Ingresa un motivo claro para el historial de cambios.');
+  }
+
+  // Ensure Firestore receives a fresh JWT when email_verified was recently updated
+  const currentUser = auth.currentUser;
+  if (currentUser) {
+    const tokenResult = await currentUser.getIdTokenResult().catch(() => null);
+    if (currentUser.emailVerified && tokenResult?.claims?.email_verified !== true) {
+      await currentUser.getIdToken(true).catch(() => undefined);
+    }
+  }
+
+  const effectiveActorUid = (currentUser?.uid || params.actorUid).trim();
+  const rawActorEmail = (currentUser?.email || params.actorEmail || 'admin@dulzara.co').trim();
+  const effectiveActorEmail = (rawActorEmail.length >= 5 ? rawActorEmail : 'admin@dulzara.co').slice(0, 180);
+
+  const previous = normalizeProgramSettings(
+    params.previousSettings ?? (await fetchPublicProgramSettings())
+  );
+  const normalizedCandidate = normalizeProgramSettings({
+    ...params.settings,
+    multiBestiesConfigVersion: 2,
+  });
+
+  const validation = validateProgramSettingsPayload(normalizedCandidate);
+  if (!validation.valid) {
+    throw new Error(validation.errors[0] || 'La configuración contiene parámetros inválidos.');
+  }
+
+  // Server-side cross-validation when Express server is available
+  await verifySettingsUpdateWithServerIfAvailable({
+    previousSettings: previous,
+    nextSettings: normalizedCandidate,
+    reason: cleanReason,
+    ...(params.restoredFromVersion ? { restoredFromVersion: params.restoredFromVersion } : {}),
+  });
+
+  const snapshotForHistory = buildProgramSettingsWritePayload(
+    normalizedCandidate,
+    effectiveActorEmail
+  );
+  const safeVersion = Number(snapshotForHistory.version);
+  const safePreviousVersion = safeBoundedInt(previous.version, 0, 0);
+  const safeRestoredFromVersion =
+    params.restoredFromVersion !== undefined
+      ? safeBoundedInt(params.restoredFromVersion, 1, 1)
+      : undefined;
+
   const now = serverTimestamp();
-  const auditId = `audit_${Date.now()}_${params.actorUid.slice(0, 8)}`;
+  const nowMs = Date.now();
+  const uidSuffix = effectiveActorUid.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 8) || 'admin';
+  const auditId = `audit_${nowMs}_${uidSuffix}`;
+  const historyId = `v${safeVersion}_${nowMs}`;
+  const secEventId = `sec_cfg_${nowMs}_${uidSuffix}`;
+  const diffs = computeSettingsDiff(previous, normalizedCandidate);
 
   const payload: Record<string, unknown> = {
-    ...params.settings,
-    version: Math.max(1, Math.trunc(params.settings.version)),
-    brandName: params.settings.brandName.trim().slice(0, 80),
-    logoUrl: (params.settings.logoUrl ?? '').trim().slice(0, SCHEMA_LIMITS.LOGO_URL_MAX),
-    storeUrl: params.settings.storeUrl.trim().slice(0, SCHEMA_LIMITS.STORE_URL_MAX),
-    whatsappNumber: params.settings.whatsappNumber.trim().slice(0, 24),
-    copPerPoint: Math.max(100, Math.trunc(params.settings.copPerPoint)),
-    copValuePerPoint: Math.max(1, Math.trunc(params.settings.copValuePerPoint)),
-    welcomeBonusPoints: Math.max(0, Math.trunc(params.settings.welcomeBonusPoints)),
-    minRedeemPoints: Math.max(1, Math.trunc(params.settings.minRedeemPoints)),
-    minRedeemOrderCop: Math.max(0, Math.trunc(params.settings.minRedeemOrderCop)),
-    maxRedeemDiscountPercent: Math.min(50, Math.max(1, Math.trunc(params.settings.maxRedeemDiscountPercent))),
-    pointsExpirationDays: Math.min(730, Math.max(30, Math.trunc(params.settings.pointsExpirationDays))),
-    referralReferrerPoints: Math.max(0, Math.trunc(params.settings.referralReferrerPoints)),
-    referralNewCustomerDiscountCop: Math.max(0, Math.trunc(params.settings.referralNewCustomerDiscountCop)),
-    referralMinOrderCop: Math.max(0, Math.trunc(params.settings.referralMinOrderCop)),
-    referralMonthlyCap: Math.min(100, Math.max(0, Math.trunc(params.settings.referralMonthlyCap))),
-    tiersEnabled: Boolean(params.settings.tiersEnabled),
-    pointsModuleEnabled: Boolean(params.settings.pointsModuleEnabled),
-    referralsModuleEnabled: Boolean(params.settings.referralsModuleEnabled),
-    updatedBy: params.actorEmail,
+    ...snapshotForHistory,
     updatedAt: now,
   };
 
-  const batch = writeBatch(db);
-  batch.set(doc(db, 'settings', 'public_program'), payload);
-  batch.set(doc(db, 'auditLogs', auditId), {
-    actorUid: params.actorUid,
-    actorEmail: params.actorEmail,
-    action: 'update_program_settings',
-    targetCollection: 'settings',
-    targetId: 'public_program',
-    reason: params.reason.trim().slice(0, SCHEMA_LIMITS.AUDIT_REASON_MAX),
-    summary: `Actualización configuración v${payload.version}: 1 pt/$${payload.copPerPoint} COP, valor $${payload.copValuePerPoint} COP, niveles=${payload.tiersEnabled ? 'activos' : 'piloto'}`,
+  const historyDoc: Record<string, unknown> = {
+    version: safeVersion,
+    previousVersion: safePreviousVersion,
+    actorUid: effectiveActorUid,
+    actorEmail: effectiveActorEmail,
+    reason: cleanReason,
+    changesCount: diffs.length,
+    changes: diffs.slice(0, 80),
+    snapshot: snapshotForHistory,
+    ...(safeRestoredFromVersion ? { restoredFromVersion: safeRestoredFromVersion } : {}),
     createdAt: now,
-  });
+  };
+
+  const summaryText = safeRestoredFromVersion
+    ? `Restaurada configuración desde v${safeRestoredFromVersion} como v${safeVersion} (${diffs.length} cambios)`
+    : `Actualización configuración v${safeVersion} (${diffs.length} cambios): ${payload.pointsPerEarnUnit} pt/$${payload.copPerPoint} COP, valor $${payload.copValuePerPoint} COP, Besties ${payload.bestiesPointsPerUnit}/$${payload.bestiesCopPerPoint} COP`;
+
+  const commitSettingsBatch = async () => {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'settings', 'public_program'), payload);
+    batch.set(doc(db, 'settingsHistory', historyId), historyDoc);
+    batch.set(doc(db, 'auditLogs', auditId), {
+      actorUid: effectiveActorUid,
+      actorEmail: effectiveActorEmail,
+      action: safeRestoredFromVersion ? 'restore_program_settings' : 'update_program_settings',
+      targetCollection: 'settings',
+      targetId: 'public_program',
+      reason: cleanReason,
+      summary: summaryText.slice(0, 400),
+      createdAt: now,
+    });
+    batch.set(doc(db, 'securityEvents', secEventId), {
+      eventType: safeRestoredFromVersion ? 'settings_restored' : 'settings_updated',
+      severity: validation.warnings.length > 0 || diffs.length >= 4 ? 'warning' : 'info',
+      actorUid: effectiveActorUid,
+      actorEmail: effectiveActorEmail,
+      targetId: `settings_v${safeVersion}`,
+      summary: summaryText.slice(0, 400),
+      createdAt: now,
+    });
+    await batch.commit();
+  };
 
   try {
-    await batch.commit();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, 'settings/public_program');
+    await commitSettingsBatch();
+  } catch (firstError) {
+    const errCode =
+      firstError && typeof firstError === 'object' && 'code' in firstError
+        ? String((firstError as { code?: unknown }).code)
+        : '';
+    if (errCode === 'permission-denied' && auth.currentUser) {
+      await auth.currentUser.getIdToken(true).catch(() => undefined);
+      try {
+        await commitSettingsBatch();
+      } catch (retryError) {
+        handleFirestoreError(retryError, OperationType.WRITE, 'settings/public_program');
+      }
+    } else {
+      handleFirestoreError(firstError, OperationType.WRITE, 'settings/public_program');
+    }
   }
 
   invalidateProgramSettingsCache();
-  return payload as unknown as ProgramSettings;
+  return normalizeProgramSettings(snapshotForHistory as Partial<ProgramSettings>);
+}
+
+/**
+ * Fetches immutable version history of ProgramSettings for audit and safe 1-click restore.
+ */
+export async function fetchSettingsHistory(maxItems = 25): Promise<SettingsHistoryRecord[]> {
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, 'settingsHistory'),
+        orderBy('createdAt', 'desc'),
+        limit(maxItems)
+      )
+    );
+    return snap.docs.map((d) => ({ id: d.id, ...d.data() }) as SettingsHistoryRecord);
+  } catch {
+    try {
+      const fallback = await getDocs(query(collection(db, 'settingsHistory'), limit(maxItems)));
+      return fallback.docs
+        .map((d) => ({ id: d.id, ...d.data() }) as SettingsHistoryRecord)
+        .sort((a, b) => (b.version || 0) - (a.version || 0));
+    } catch {
+      return [];
+    }
+  }
 }
 
 export async function registerAdminUserWithAudit(params: {

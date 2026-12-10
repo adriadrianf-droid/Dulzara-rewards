@@ -1,11 +1,25 @@
 export type UserAccountStatus = 'active' | 'deletion_requested' | 'suspended';
 export type TierId = 'sweet' | 'glow' | 'vip';
-export type AdminRole = 'super_admin' | 'admin' | 'operator';
+export type AdminRole = 'super_admin' | 'admin' | 'operator' | 'viewer';
+export type RedemptionReversalPolicy = 'clamp_and_track_debt' | 'clamp_only';
+export type RoundingMode = 'floor' | 'round' | 'ceil';
+
+export type CrmSegmentId =
+  | 'nueva'
+  | 'recurrente'
+  | 'frecuente'
+  | 'inactiva';
+
+export type NewCustomerReferralBenefitMode =
+  | 'pre_payment_discount'
+  | 'next_purchase_reward';
 
 export type PointsTransactionType =
   | 'purchase_earn'
   | 'welcome_bonus'
   | 'referral_reward'
+  | 'bestie_purchase_reward'
+  | 'bestie_reversal'
   | 'redemption_reserve'
   | 'redemption_confirm'
   | 'redemption_release'
@@ -30,6 +44,12 @@ export type ReferralStatus =
   | 'rejected'
   | 'cancelled';
 
+export type RedemptionStatus =
+  | 'reserved'
+  | 'confirmed'
+  | 'released'
+  | 'expired';
+
 export type NotificationType =
   | 'welcome'
   | 'order'
@@ -38,9 +58,23 @@ export type NotificationType =
   | 'redemption'
   | 'expiring'
   | 'referral'
+  | 'bestie_request'
+  | 'bestie_connected'
+  | 'bestie_reward'
+  | 'bestie_cap_reached'
   | 'tier'
   | 'benefit'
-  | 'promo';
+  | 'promo'
+  | 'program_update'
+  | 'birthday';
+
+export type BestieRequestStatus =
+  | 'pending'
+  | 'accepted'
+  | 'rejected'
+  | 'cancelled';
+
+export type BestieConnectionStatus = 'active' | 'unlinked';
 
 export type ConsentPurpose =
   | 'program_terms_and_data'
@@ -53,10 +87,12 @@ export interface UserProfile {
   displayName: string;
   email: string;
   whatsapp: string;
+  photoUrl?: string;
   birthDate?: string;
   referredByCode?: string;
   marketingOptIn: boolean;
   preferences?: string[];
+  acceptedTermsVersion?: string;
   status: UserAccountStatus;
   deletionRequestedAt?: unknown;
   deletionReason?: string;
@@ -72,6 +108,11 @@ export interface LoyaltyAccount {
   lifetimePointsEarned: number;
   lifetimePointsRedeemed: number;
   qualifyingSpend12mCop: number;
+  ordersCount?: number;
+  totalSpendCop?: number;
+  averageTicketCop?: number;
+  lastOrderAt?: unknown;
+  crmSegment?: CrmSegmentId;
   tierId: TierId;
   referralCode?: string;
   referralsCompletedCount: number;
@@ -88,10 +129,22 @@ export interface PointsTransaction {
   pointsDelta: number;
   copEquivalent: number;
   orderId?: string;
+  bestieConnectionId?: string;
   description: string;
   expiresAt?: unknown;
   createdBy: string;
   createdAt?: unknown;
+}
+
+export interface OrderBestieRewardBreakdown {
+  connectionId: string;
+  recipientUserId: string;
+  recipientName: string;
+  pointsAwarded: number;
+  copValue: number;
+  monthKey: string;
+  bonusTierLabel?: string;
+  bonusMultiplier?: number;
 }
 
 export interface OrderRecord {
@@ -104,7 +157,20 @@ export interface OrderRecord {
   paymentStatus: 'pending' | 'paid' | 'refunded' | 'cancelled';
   deliveryStatus: 'pending' | 'delivered' | 'returned' | 'cancelled';
   pointsCalculated: number;
-  source: 'whatsapp_manual' | 'store_webhook' | 'csv_import';
+  source: 'whatsapp_manual' | 'csv_import';
+  orderDate?: string;
+  notes?: string;
+  // Legacy single-Bestie fields preserved for backward compatibility
+  bestieConnectionId?: string;
+  bestieRecipientUserId?: string;
+  bestiePointsCalculated?: number;
+  bestieMonthKey?: string;
+  // Multi-Bestie breakdown (supports unlimited Besties per buyer)
+  bestieRewards?: OrderBestieRewardBreakdown[];
+  bestieTotalPointsCalculated?: number;
+  bestieProportionalCapApplied?: boolean;
+  partialRefundCop?: number;
+  isPromotionalOrder?: boolean;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -118,6 +184,104 @@ export interface ReferralRecord {
   status: ReferralStatus;
   orderId?: string;
   rewardPoints: number;
+  newCustomerBenefitMode?: NewCustomerReferralBenefitMode;
+  newCustomerBenefitGranted?: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface ReferralCodeRecord {
+  code: string;
+  userId: string;
+  active: boolean;
+  createdAt?: unknown;
+}
+
+export interface BestieDirectoryEntry {
+  code: string;
+  userId: string;
+  publicName: string;
+  initials: string;
+  photoUrl?: string;
+  active: boolean;
+  updatedAt?: unknown;
+}
+
+export interface BestieProfileRecord {
+  userId: string;
+  personalCode: string;
+  publicName: string;
+  initials: string;
+  photoUrl?: string;
+  // Legacy single-Bestie summary fields kept synced with latest active Bestie
+  activeConnectionId: string;
+  activeBestieUserId: string;
+  activeBestieName: string;
+  activeBestieInitials: string;
+  activeBestiePhotoUrl?: string;
+  // Multi-Besties active count
+  activeConnectionsCount?: number;
+  connectedAt?: unknown;
+  lastUnlinkedAt?: unknown;
+  cooldownUntil?: unknown;
+  lifetimeBestiePointsEarned: number;
+  currentMonthKey: string;
+  currentMonthBestiePointsEarned: number;
+  unlinksCount: number;
+  updatedAt?: unknown;
+}
+
+export interface BestieRequestRecord {
+  id: string;
+  fromUserId: string;
+  fromCode: string;
+  fromName: string;
+  fromInitials: string;
+  fromPhotoUrl?: string;
+  toUserId: string;
+  toCode: string;
+  toName: string;
+  toInitials: string;
+  status: BestieRequestStatus;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface BestieConnectionRecord {
+  id: string;
+  memberIds: string[];
+  memberAId: string;
+  memberAName: string;
+  memberAInitials: string;
+  memberAPhotoUrl?: string;
+  memberBId: string;
+  memberBName: string;
+  memberBInitials: string;
+  memberBPhotoUrl?: string;
+  status: BestieConnectionStatus;
+  connectedAt?: unknown;
+  unlinkedAt?: unknown;
+  unlinkedByUserId?: string;
+  unlinkReason?: string;
+  totalPointsEarnedByA: number;
+  totalPointsEarnedByB: number;
+  totalOrdersLinked: number;
+  currentMonthKey?: string;
+  currentMonthPointsEarnedByA?: number;
+  currentMonthPointsEarnedByB?: number;
+  updatedAt?: unknown;
+}
+
+export interface RedemptionRecord {
+  id: string;
+  userId: string;
+  code: string;
+  pointsReserved: number;
+  copValue: number;
+  status: RedemptionStatus;
+  orderId?: string;
+  orderSubtotalCop?: number;
+  expiresAt?: unknown;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -136,33 +300,227 @@ export interface LoyaltyTier {
   tierId: TierId;
   name: string;
   minSpend12mCop: number;
+  pointsMultiplier?: number;
+  maintenanceNote?: string;
   benefits: string[];
   active: boolean;
   sortOrder: number;
 }
 
+export interface BestieCountBonusTier {
+  minBesties: number;
+  multiplier: number;
+  bonusPoints?: number;
+  label?: string;
+}
+
+export type CommunicationCategory =
+  | 'promocion'
+  | 'novedades'
+  | 'puntos_disponibles'
+  | 'puntos_por_vencer'
+  | 'recompra'
+  | 'besties'
+  | 'cumpleanos'
+  | 'cambio_programa'
+  | 'aviso_general';
+
+export type CommunicationChannel = 'in_app' | 'email' | 'whatsapp';
+
+export type CommunicationDeliveryStatus =
+  | 'sent_confirmed'
+  | 'partial'
+  | 'failed'
+  | 'whatsapp_prepared'
+  | 'in_app_delivered';
+
+export interface CommunicationTemplateRecord {
+  id: string;
+  name: string;
+  category: CommunicationCategory;
+  subject: string;
+  body: string;
+  createdByUid: string;
+  createdByEmail: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface CommunicationLogRecord {
+  id: string;
+  category: CommunicationCategory;
+  channels: CommunicationChannel[];
+  subject: string;
+  bodyPreview: string;
+  audienceSummary: string;
+  targetCount: number;
+  inAppSentCount: number;
+  emailSentCount: number;
+  emailFailedCount: number;
+  whatsappPreparedCount: number;
+  emailProvider?: string;
+  status: CommunicationDeliveryStatus;
+  errorSummary?: string;
+  actorUid: string;
+  actorEmail: string;
+  createdAt?: unknown;
+}
+
 export interface ProgramSettings {
   version: number;
   brandName: string;
+  storeName?: string;
+  legalEntityName?: string;
+  businessCity?: string;
   logoUrl?: string;
+  faviconUrl?: string;
   storeUrl: string;
+  storeLinkEnabled?: boolean;
   whatsappNumber: string;
+  whatsappEnabled?: boolean;
+  supportEmail?: string;
+  supportEmailEnabled?: boolean;
+  commercialEmail?: string;
+  instagramUrl?: string;
+  instagramEnabled?: boolean;
+  tiktokUrl?: string;
+  tiktokEnabled?: boolean;
+  facebookUrl?: string;
+  facebookEnabled?: boolean;
+  businessHours?: string;
+  supportInfoText?: string;
+  whatsappDefaultInquiryMessage?: string;
+  whatsappDefaultMemberHelpMessage?: string;
+  whatsappDefaultMemberIdMessage?: string;
+  whatsappDefaultRedemptionMessage?: string;
+  welcomeTitle?: string;
+  welcomeSubtitle?: string;
+  termsCustomFooter?: string;
+  privacyCustomPolicyNote?: string;
+
+  // 1. DulziPoints
   copPerPoint: number;
+  pointsPerEarnUnit?: number;
   copValuePerPoint: number;
   welcomeBonusPoints: number;
+  pointsExpirationDays: number;
+  pointsRoundingMode?: RoundingMode;
+  pointsGlobalMultiplier?: number;
+  minEarnOrderCop?: number;
+
+  // 2. Canjes
   minRedeemPoints: number;
   minRedeemOrderCop: number;
   maxRedeemDiscountPercent: number;
-  pointsExpirationDays: number;
+  redemptionExpiryHours?: number;
+  redemptionCompatibleWithPromos?: boolean;
+  maxRedemptionsPerMonth?: number;
+
+  // 3. Dulzara Besties (Multi-Besties ilimitadas o tope configurable)
+  bestiesRecurringEnabled?: boolean;
+  bestiesCopPerPoint?: number;
+  bestiesPointsPerUnit?: number;
+  /** 0 = ilimitadas; >0 = máximo de Besties activas por clienta */
+  bestiesMaxActiveConnections?: number;
+  /** Legacy alias synced with bestiesMonthlyPointsCapPerMember (0 = sin límite) */
+  bestiesMonthlyPointsCap?: number;
+  /** 0 = sin límite mensual por conexión individual */
+  bestiesMonthlyPointsCapPerConnection?: number;
+  /** 0 = sin límite mensual global por clienta */
+  bestiesMonthlyPointsCapPerMember?: number;
+  /** Límite máximo de costo total de recompensas Bestie por compra en % del subtotal (0 = sin límite) */
+  bestiesMaxOrderRewardPercent?: number;
+  /** Límite máximo de costo total de recompensas Bestie por compra en COP (0 = sin límite) */
+  bestiesMaxOrderRewardCop?: number;
+  bestiesChangeCooldownDays?: number;
+  bestiesMinOrderCop?: number;
+  bestiesCompatibleWithPromos?: boolean;
+  bestiesCompatibleWithReferrals?: boolean;
+  bestiesMonthlyBudgetCop?: number;
+  bestiesEligibilityNote?: string;
+  multiBestiesConfigVersion?: number;
+  /** Tabla opcional de bonificaciones adicionales por cantidad de Besties vinculadas (desactivada por defecto) */
+  bestiesTierBonusesEnabled?: boolean;
+  bestiesTierBonuses?: BestieCountBonusTier[];
+
+  // 4. Referidos
   referralReferrerPoints: number;
   referralNewCustomerDiscountCop: number;
+  referralNewCustomerBenefitMode?: NewCustomerReferralBenefitMode;
   referralMinOrderCop: number;
   referralMonthlyCap: number;
+  referralFirstPurchaseOnly?: boolean;
+  referralBenefitExpiryDays?: number;
+
+  // 5. Niveles de fidelización
   tiersEnabled: boolean;
+  tierEvaluationMonths?: number;
+  tiersConfig?: LoyaltyTier[];
+
+  // 6. Campañas, módulos y rentabilidad
   pointsModuleEnabled: boolean;
   referralsModuleEnabled: boolean;
+  campaignActive?: boolean;
+  campaignName?: string;
+  campaignBonusPoints?: number;
+  campaignMultiplier?: number;
+  campaignStartsAt?: string;
+  campaignEndsAt?: string;
+  campaignBudgetCop?: number;
+  campaignDiscountPercent?: number;
+  minProfitMarginPercent?: number;
+
+  // 7. Comunicaciones
+  emailSenderName?: string;
+  emailReplyTo?: string;
+  emailFooterNote?: string;
+  defaultAnnouncementOnSettingsSave?: boolean;
+
+  // 8. Apariencia y textos dinámicos
+  heroHeadline?: string;
+  heroSubheadline?: string;
+  bestiesHeadline?: string;
+  publicAnnouncementText?: string;
+  publicAnnouncementActive?: boolean;
+
+  // Versionado legal dinámico
+  termsVersion?: string;
+  requireTermsReacceptance?: boolean;
+
+  // Emergency & governance controls (enforced in rules & server)
+  maintenanceMode?: boolean;
+  pauseRegistrations?: boolean;
+  pausePointCredits?: boolean;
+  pauseRedemptions?: boolean;
+  pauseBestiesLinks?: boolean;
+  pauseReferrals?: boolean;
+  pauseCampaigns?: boolean;
+  highAdjustmentThresholdPoints?: number;
+  redemptionReversalPolicy?: RedemptionReversalPolicy;
   updatedBy: string;
   updatedAt?: unknown;
+}
+
+export interface SettingsChangeDiff {
+  field: string;
+  label: string;
+  category: string;
+  previousValue: string;
+  nextValue: string;
+}
+
+export interface SettingsHistoryRecord {
+  id: string;
+  version: number;
+  previousVersion: number;
+  actorUid: string;
+  actorEmail: string;
+  reason: string;
+  changesCount: number;
+  changes: SettingsChangeDiff[];
+  snapshot: ProgramSettings;
+  restoredFromVersion?: number;
+  createdAt?: unknown;
 }
 
 export interface AuditLog {
@@ -180,9 +538,80 @@ export interface AuditLog {
 export interface AdminUserRecord {
   uid: string;
   email: string;
+  displayName?: string;
   role: AdminRole;
+  active?: boolean;
   grantedBy: string;
+  revokedAt?: unknown;
+  revokedBy?: string;
   createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface MemberNoteRecord {
+  id: string;
+  userId: string;
+  category: 'general' | 'incidencia' | 'comunicacion' | 'fraude';
+  content: string;
+  createdByUid: string;
+  createdByEmail: string;
+  createdAt?: unknown;
+}
+
+export interface AdminTaskResolutionRecord {
+  id: string;
+  taskKey: string;
+  taskType: string;
+  priority: 'high' | 'medium' | 'low';
+  status: 'resolved' | 'dismissed';
+  resolutionNote: string;
+  resolvedByUid: string;
+  resolvedByEmail: string;
+  resolvedAt?: unknown;
+}
+
+export interface SecurityEventRecord {
+  id: string;
+  eventType:
+    | 'high_points_adjustment'
+    | 'duplicate_invoice_blocked'
+    | 'admin_role_changed'
+    | 'admin_revoked'
+    | 'emergency_toggle'
+    | 'suspicious_redemption'
+    | 'unauthorized_attempt'
+    | 'account_suspended'
+    | 'order_corrected'
+    | 'data_export'
+    | 'settings_updated'
+    | 'settings_restored';
+  severity: 'info' | 'warning' | 'critical';
+  actorUid: string;
+  actorEmail: string;
+  targetId?: string;
+  summary: string;
+  createdAt?: unknown;
+}
+
+export interface AnalyticsDailyRecord {
+  dateKey: string;
+  newMembers: number;
+  ordersCount: number;
+  grossSalesCop: number;
+  discountsCop: number;
+  pointsIssued: number;
+  ordinaryPointsIssued?: number;
+  referralPointsIssued?: number;
+  bestiePointsIssued?: number;
+  bestieOrdersCount?: number;
+  pointsRedeemed: number;
+  updatedAt?: unknown;
+}
+
+export interface AdminMemberBundle {
+  profile: UserProfile;
+  account: LoyaltyAccount;
+  bestieProfile?: BestieProfileRecord | null;
 }
 
 /**
@@ -197,6 +626,7 @@ export const SCHEMA_LIMITS = {
   WHATSAPP_REGEX: /^\+?[0-9]{10,15}$/,
   MEMBER_CODE_REGEX: /^DUL-[A-Z0-9]{6,12}$/,
   REFERRAL_CODE_REGEX: /^BESTIE-[A-Z0-9]{4,10}$/,
+  REDEMPTION_CODE_REGEX: /^CANJE-[A-Z0-9]{6,12}$/,
   BIRTH_DATE_REGEX: /^\d{4}-\d{2}-\d{2}$/,
   PREFERENCES_MAX: 10,
   DELETION_REASON_MAX: 300,

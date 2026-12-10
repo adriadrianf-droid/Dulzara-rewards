@@ -7,9 +7,14 @@
       "properties": {
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "email": { "type": "string", "format": "email", "maxLength": 180 },
-        "role": { "type": "string", "enum": ["super_admin", "admin", "operator"] },
+        "role": { "type": "string", "enum": ["super_admin", "admin", "operator", "viewer"] },
+        "active": { "type": "boolean" },
+        "displayName": { "type": "string", "maxLength": 100 },
         "grantedBy": { "type": "string", "maxLength": 180 },
-        "createdAt": { "type": "string", "format": "date-time" }
+        "revokedBy": { "type": "string", "maxLength": 180 },
+        "revokedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "email", "role", "grantedBy", "createdAt"]
     },
@@ -23,6 +28,7 @@
         "displayName": { "type": "string", "minLength": 2, "maxLength": 100 },
         "email": { "type": "string", "format": "email", "maxLength": 180 },
         "whatsapp": { "type": "string", "minLength": 10, "maxLength": 20, "pattern": "^\\+?[0-9]{10,15}$" },
+        "photoUrl": { "type": "string", "maxLength": 500 },
         "birthDate": { "type": "string", "maxLength": 10 },
         "referredByCode": { "type": "string", "maxLength": 24 },
         "marketingOptIn": { "type": "boolean" },
@@ -47,6 +53,11 @@
         "lifetimePointsEarned": { "type": "integer" },
         "lifetimePointsRedeemed": { "type": "integer" },
         "qualifyingSpend12mCop": { "type": "integer" },
+        "ordersCount": { "type": "integer" },
+        "totalSpendCop": { "type": "integer" },
+        "averageTicketCop": { "type": "integer" },
+        "lastOrderAt": { "type": "string", "format": "date-time" },
+        "crmSegment": { "type": "string", "enum": ["nueva", "recurrente", "frecuente", "inactiva"] },
         "tierId": { "type": "string", "enum": ["sweet", "glow", "vip"] },
         "referralCode": { "type": "string", "maxLength": 24 },
         "referralsCompletedCount": { "type": "integer" },
@@ -73,7 +84,7 @@
       "type": "object",
       "properties": {
         "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "type": { "type": "string", "enum": ["purchase_earn", "welcome_bonus", "referral_reward", "redemption_reserve", "redemption_confirm", "redemption_release", "expiration", "reversal", "admin_adjustment"] },
+        "type": { "type": "string", "enum": ["purchase_earn", "welcome_bonus", "referral_reward", "bestie_purchase_reward", "bestie_reversal", "redemption_reserve", "redemption_confirm", "redemption_release", "expiration", "reversal", "admin_adjustment"] },
         "status": { "type": "string", "enum": ["pending", "available", "reserved", "redeemed", "expired", "reversed"] },
         "pointsDelta": { "type": "integer" },
         "copEquivalent": { "type": "integer" },
@@ -113,7 +124,15 @@
         "paymentStatus": { "type": "string", "enum": ["pending", "paid", "refunded", "cancelled"] },
         "deliveryStatus": { "type": "string", "enum": ["pending", "delivered", "returned", "cancelled"] },
         "pointsCalculated": { "type": "integer" },
-        "source": { "type": "string", "enum": ["whatsapp_manual", "store_webhook", "csv_import"] },
+        "source": { "type": "string", "enum": ["whatsapp_manual", "csv_import"] },
+        "orderDate": { "type": "string", "maxLength": 32 },
+        "notes": { "type": "string", "maxLength": 240 },
+        "bestieConnectionId": { "type": "string", "maxLength": 128 },
+        "bestieRecipientUserId": { "type": "string", "maxLength": 128 },
+        "bestiePointsCalculated": { "type": "integer" },
+        "bestieMonthKey": { "type": "string", "maxLength": 10 },
+        "partialRefundCop": { "type": "integer" },
+        "isPromotionalOrder": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -148,6 +167,93 @@
       },
       "required": ["code", "userId", "active", "createdAt"]
     },
+    "BestieDirectoryEntry": {
+      "title": "BestieDirectoryEntry",
+      "description": "Zero-PII lookup directory mapping a member personal code (DUL-...) to public Bestie display identity.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 5, "maxLength": 24 },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "publicName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "initials": { "type": "string", "minLength": 1, "maxLength": 4 },
+        "photoUrl": { "type": "string", "maxLength": 500 },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "userId", "publicName", "initials", "active", "updatedAt"]
+    },
+    "BestieProfileRecord": {
+      "title": "BestieProfileRecord",
+      "description": "Reciprocal Dulzara Besties 2.0 connection status, cooldown, and monthly cap tracking per member (zero PII).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "personalCode": { "type": "string", "minLength": 5, "maxLength": 24 },
+        "publicName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "initials": { "type": "string", "minLength": 1, "maxLength": 4 },
+        "photoUrl": { "type": "string", "maxLength": 500 },
+        "activeConnectionId": { "type": "string", "maxLength": 128 },
+        "activeBestieUserId": { "type": "string", "maxLength": 128 },
+        "activeBestieName": { "type": "string", "maxLength": 60 },
+        "activeBestieInitials": { "type": "string", "maxLength": 4 },
+        "activeBestiePhotoUrl": { "type": "string", "maxLength": 500 },
+        "connectedAt": { "type": "string", "format": "date-time" },
+        "lastUnlinkedAt": { "type": "string", "format": "date-time" },
+        "cooldownUntil": { "type": "string", "format": "date-time" },
+        "lifetimeBestiePointsEarned": { "type": "integer" },
+        "currentMonthKey": { "type": "string", "maxLength": 10 },
+        "currentMonthBestiePointsEarned": { "type": "integer" },
+        "unlinksCount": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "personalCode", "publicName", "initials", "activeConnectionId", "activeBestieUserId", "activeBestieName", "activeBestieInitials", "lifetimeBestiePointsEarned", "currentMonthKey", "currentMonthBestiePointsEarned", "unlinksCount", "updatedAt"]
+    },
+    "BestieRequestRecord": {
+      "title": "BestieRequestRecord",
+      "description": "Mutual-acceptance Bestie connection request between two members (zero PII).",
+      "type": "object",
+      "properties": {
+        "fromUserId": { "type": "string", "maxLength": 128 },
+        "fromCode": { "type": "string", "maxLength": 24 },
+        "fromName": { "type": "string", "maxLength": 60 },
+        "fromInitials": { "type": "string", "maxLength": 4 },
+        "fromPhotoUrl": { "type": "string", "maxLength": 500 },
+        "toUserId": { "type": "string", "maxLength": 128 },
+        "toCode": { "type": "string", "maxLength": 24 },
+        "toName": { "type": "string", "maxLength": 60 },
+        "toInitials": { "type": "string", "maxLength": 4 },
+        "status": { "type": "string", "enum": ["pending", "accepted", "rejected", "cancelled"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fromUserId", "fromCode", "fromName", "fromInitials", "toUserId", "toCode", "toName", "toInitials", "status", "createdAt", "updatedAt"]
+    },
+    "BestieConnectionRecord": {
+      "title": "BestieConnectionRecord",
+      "description": "Reciprocal active or historical Bestie link between two members.",
+      "type": "object",
+      "properties": {
+        "memberIds": { "type": "array" },
+        "memberAId": { "type": "string", "maxLength": 128 },
+        "memberAName": { "type": "string", "maxLength": 60 },
+        "memberAInitials": { "type": "string", "maxLength": 4 },
+        "memberAPhotoUrl": { "type": "string", "maxLength": 500 },
+        "memberBId": { "type": "string", "maxLength": 128 },
+        "memberBName": { "type": "string", "maxLength": 60 },
+        "memberBInitials": { "type": "string", "maxLength": 4 },
+        "memberBPhotoUrl": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["active", "unlinked"] },
+        "connectedAt": { "type": "string", "format": "date-time" },
+        "unlinkedAt": { "type": "string", "format": "date-time" },
+        "unlinkedByUserId": { "type": "string", "maxLength": 128 },
+        "unlinkReason": { "type": "string", "maxLength": 240 },
+        "totalPointsEarnedByA": { "type": "integer" },
+        "totalPointsEarnedByB": { "type": "integer" },
+        "totalOrdersLinked": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["memberIds", "memberAId", "memberAName", "memberAInitials", "memberBId", "memberBName", "memberBInitials", "status", "connectedAt", "totalPointsEarnedByA", "totalPointsEarnedByB", "totalOrdersLinked", "updatedAt"]
+    },
     "RedemptionRecord": {
       "title": "RedemptionRecord",
       "description": "Single-use temporary redemption code for WhatsApp/Store checkout.",
@@ -159,6 +265,7 @@
         "copValue": { "type": "integer" },
         "status": { "type": "string", "enum": ["reserved", "confirmed", "released", "expired"] },
         "orderId": { "type": "string", "maxLength": 128 },
+        "orderSubtotalCop": { "type": "integer" },
         "expiresAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -201,7 +308,7 @@
       "type": "object",
       "properties": {
         "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "type": { "type": "string", "enum": ["welcome", "order", "points_pending", "points_available", "redemption", "expiring", "referral", "tier", "benefit", "promo"] },
+        "type": { "type": "string", "enum": ["welcome", "order", "points_pending", "points_available", "redemption", "expiring", "referral", "bestie_request", "bestie_connected", "bestie_reward", "bestie_cap_reached", "tier", "benefit", "promo", "program_update", "birthday"] },
         "title": { "type": "string", "maxLength": 140 },
         "body": { "type": "string", "maxLength": 500 },
         "read": { "type": "boolean" },
@@ -231,9 +338,34 @@
       "properties": {
         "version": { "type": "integer" },
         "brandName": { "type": "string", "maxLength": 80 },
+        "storeName": { "type": "string", "maxLength": 80 },
+        "legalEntityName": { "type": "string", "maxLength": 100 },
+        "businessCity": { "type": "string", "maxLength": 100 },
         "logoUrl": { "type": "string", "maxLength": 500 },
+        "faviconUrl": { "type": "string", "maxLength": 500 },
         "storeUrl": { "type": "string", "maxLength": 240 },
+        "storeLinkEnabled": { "type": "boolean" },
         "whatsappNumber": { "type": "string", "maxLength": 24 },
+        "whatsappEnabled": { "type": "boolean" },
+        "supportEmail": { "type": "string", "maxLength": 180 },
+        "supportEmailEnabled": { "type": "boolean" },
+        "commercialEmail": { "type": "string", "maxLength": 180 },
+        "instagramUrl": { "type": "string", "maxLength": 240 },
+        "instagramEnabled": { "type": "boolean" },
+        "tiktokUrl": { "type": "string", "maxLength": 240 },
+        "tiktokEnabled": { "type": "boolean" },
+        "facebookUrl": { "type": "string", "maxLength": 240 },
+        "facebookEnabled": { "type": "boolean" },
+        "businessHours": { "type": "string", "maxLength": 180 },
+        "supportInfoText": { "type": "string", "maxLength": 320 },
+        "whatsappDefaultInquiryMessage": { "type": "string", "maxLength": 360 },
+        "whatsappDefaultMemberHelpMessage": { "type": "string", "maxLength": 360 },
+        "whatsappDefaultMemberIdMessage": { "type": "string", "maxLength": 360 },
+        "whatsappDefaultRedemptionMessage": { "type": "string", "maxLength": 360 },
+        "welcomeTitle": { "type": "string", "maxLength": 100 },
+        "welcomeSubtitle": { "type": "string", "maxLength": 260 },
+        "termsCustomFooter": { "type": "string", "maxLength": 1200 },
+        "privacyCustomPolicyNote": { "type": "string", "maxLength": 1200 },
         "copPerPoint": { "type": "integer" },
         "copValuePerPoint": { "type": "integer" },
         "welcomeBonusPoints": { "type": "integer" },
@@ -243,11 +375,30 @@
         "pointsExpirationDays": { "type": "integer" },
         "referralReferrerPoints": { "type": "integer" },
         "referralNewCustomerDiscountCop": { "type": "integer" },
+        "referralNewCustomerBenefitMode": { "type": "string", "enum": ["pre_payment_discount", "next_purchase_reward"] },
         "referralMinOrderCop": { "type": "integer" },
         "referralMonthlyCap": { "type": "integer" },
         "tiersEnabled": { "type": "boolean" },
         "pointsModuleEnabled": { "type": "boolean" },
         "referralsModuleEnabled": { "type": "boolean" },
+        "bestiesRecurringEnabled": { "type": "boolean" },
+        "bestiesCopPerPoint": { "type": "integer" },
+        "bestiesMonthlyPointsCap": { "type": "integer" },
+        "bestiesMaxActiveConnections": { "type": "integer" },
+        "bestiesChangeCooldownDays": { "type": "integer" },
+        "bestiesMinOrderCop": { "type": "integer" },
+        "bestiesCompatibleWithPromos": { "type": "boolean" },
+        "bestiesMonthlyBudgetCop": { "type": "integer" },
+        "bestiesEligibilityNote": { "type": "string", "maxLength": 240 },
+        "maintenanceMode": { "type": "boolean" },
+        "pauseRegistrations": { "type": "boolean" },
+        "pausePointCredits": { "type": "boolean" },
+        "pauseRedemptions": { "type": "boolean" },
+        "pauseBestiesLinks": { "type": "boolean" },
+        "pauseReferrals": { "type": "boolean" },
+        "pauseCampaigns": { "type": "boolean" },
+        "highAdjustmentThresholdPoints": { "type": "integer" },
+        "redemptionReversalPolicy": { "type": "string", "enum": ["clamp_and_track_debt", "block_if_insufficient"] },
         "updatedBy": { "type": "string", "maxLength": 180 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -283,7 +434,7 @@
         "purpose": { "type": "string", "enum": ["program_terms_and_data", "commercial_marketing", "birthday_benefit"] },
         "granted": { "type": "boolean" },
         "version": { "type": "string", "maxLength": 32 },
-        "source": { "type": "string", "enum": ["registration", "profile_update"] },
+        "source": { "type": "string", "enum": ["registration", "profile_update", "unsubscribe_link"] },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "purpose", "granted", "version", "source", "createdAt"]
@@ -315,10 +466,117 @@
         "grossSalesCop": { "type": "integer" },
         "discountsCop": { "type": "integer" },
         "pointsIssued": { "type": "integer" },
+        "ordinaryPointsIssued": { "type": "integer" },
+        "referralPointsIssued": { "type": "integer" },
+        "bestiePointsIssued": { "type": "integer" },
+        "bestieOrdersCount": { "type": "integer" },
         "pointsRedeemed": { "type": "integer" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["dateKey", "newMembers", "ordersCount", "grossSalesCop", "discountsCop", "pointsIssued", "pointsRedeemed", "updatedAt"]
+    },
+    "MemberNoteRecord": {
+      "title": "MemberNoteRecord",
+      "description": "Internal admin-only operational note attached to a member profile.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "category": { "type": "string", "enum": ["general", "vip", "support", "risk"] },
+        "content": { "type": "string", "minLength": 3, "maxLength": 600 },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdByEmail": { "type": "string", "maxLength": 180 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "category", "content", "createdByUid", "createdByEmail", "createdAt"]
+    },
+    "AdminTaskResolutionRecord": {
+      "title": "AdminTaskResolutionRecord",
+      "description": "Audited resolution or dismissal record for an operational admin task.",
+      "type": "object",
+      "properties": {
+        "taskKey": { "type": "string", "maxLength": 128 },
+        "taskType": { "type": "string", "maxLength": 60 },
+        "priority": { "type": "string", "enum": ["high", "medium", "low"] },
+        "status": { "type": "string", "enum": ["resolved", "dismissed"] },
+        "resolutionNote": { "type": "string", "maxLength": 300 },
+        "resolvedByUid": { "type": "string", "maxLength": 128 },
+        "resolvedByEmail": { "type": "string", "maxLength": 180 },
+        "resolvedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["taskKey", "taskType", "priority", "status", "resolutionNote", "resolvedByUid", "resolvedByEmail", "resolvedAt"]
+    },
+    "SecurityEventRecord": {
+      "title": "SecurityEventRecord",
+      "description": "Immutable operational security event log for admin oversight.",
+      "type": "object",
+      "properties": {
+        "eventType": { "type": "string", "enum": ["high_points_adjustment", "duplicate_invoice_blocked", "admin_role_changed", "admin_revoked", "emergency_toggle", "data_export", "order_corrected", "settings_updated", "settings_restored"] },
+        "severity": { "type": "string", "enum": ["info", "warning", "critical"] },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 180 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "summary": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["eventType", "severity", "actorUid", "actorEmail", "summary", "createdAt"]
+    },
+    "SettingsHistoryRecord": {
+      "title": "SettingsHistoryRecord",
+      "description": "Immutable versioned snapshot and field-level diff log of ProgramSettings changes.",
+      "type": "object",
+      "properties": {
+        "version": { "type": "integer" },
+        "previousVersion": { "type": "integer" },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 180 },
+        "reason": { "type": "string", "maxLength": 300 },
+        "changesCount": { "type": "integer" },
+        "changes": { "type": "array" },
+        "snapshot": { "type": "object" },
+        "restoredFromVersion": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["version", "previousVersion", "actorUid", "actorEmail", "reason", "changesCount", "changes", "snapshot", "createdAt"]
+    },
+    "CommunicationTemplate": {
+      "title": "CommunicationTemplate",
+      "description": "Reusable admin communication template with personalization tokens.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 100 },
+        "category": { "type": "string", "enum": ["promocion", "novedades", "puntos_disponibles", "puntos_por_vencer", "recompra", "besties", "cumpleanos", "cambio_programa", "aviso_general"] },
+        "subject": { "type": "string", "maxLength": 160 },
+        "body": { "type": "string", "maxLength": 4000 },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdByEmail": { "type": "string", "maxLength": 180 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "category", "subject", "body", "createdByUid", "createdByEmail", "createdAt", "updatedAt"]
+    },
+    "CommunicationLog": {
+      "title": "CommunicationLog",
+      "description": "Immutable audit record of real communication dispatches and verified delivery counts.",
+      "type": "object",
+      "properties": {
+        "category": { "type": "string" },
+        "channels": { "type": "array" },
+        "subject": { "type": "string", "maxLength": 160 },
+        "bodyPreview": { "type": "string", "maxLength": 500 },
+        "audienceSummary": { "type": "string", "maxLength": 240 },
+        "targetCount": { "type": "integer" },
+        "inAppSentCount": { "type": "integer" },
+        "emailSentCount": { "type": "integer" },
+        "emailFailedCount": { "type": "integer" },
+        "whatsappPreparedCount": { "type": "integer" },
+        "emailProvider": { "type": "string", "maxLength": 40 },
+        "status": { "type": "string", "enum": ["sent_confirmed", "partial", "failed", "whatsapp_prepared", "in_app_delivered"] },
+        "errorSummary": { "type": "string", "maxLength": 400 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 180 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["category", "channels", "subject", "bodyPreview", "audienceSummary", "targetCount", "inAppSentCount", "emailSentCount", "emailFailedCount", "whatsappPreparedCount", "status", "actorUid", "actorEmail", "createdAt"]
     }
   },
   "firestore": {
@@ -378,6 +636,10 @@
       "schema": { "$ref": "#/entities/ProgramSettings" },
       "description": "Centralized versioned configuration for branding and economic rules."
     },
+    "/settingsHistory/{historyId}": {
+      "schema": { "$ref": "#/entities/SettingsHistoryRecord" },
+      "description": "Immutable versioned history of ProgramSettings changes with safe restore snapshots."
+    },
     "/consentRecords/{consentId}": {
       "schema": { "$ref": "#/entities/ConsentRecord" },
       "description": "Immutable Colombian Ley 1581 consent logs."
@@ -389,6 +651,42 @@
     "/analyticsDaily/{dateKey}": {
       "schema": { "$ref": "#/entities/AnalyticsDaily" },
       "description": "Daily consolidated KPI records."
+    },
+    "/bestieDirectory/{code}": {
+      "schema": { "$ref": "#/entities/BestieDirectoryEntry" },
+      "description": "Zero-PII member personal code lookup directory for Dulzara Besties."
+    },
+    "/bestieProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/BestieProfileRecord" },
+      "description": "Reciprocal Multi-Besties status, cooldown, and monthly cap record per member."
+    },
+    "/bestieRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/BestieRequestRecord" },
+      "description": "Pending and historical reciprocal Bestie connection requests."
+    },
+    "/bestieConnections/{connectionId}": {
+      "schema": { "$ref": "#/entities/BestieConnectionRecord" },
+      "description": "Active and historical reciprocal Multi-Besties connections between two members."
+    },
+    "/memberNotes/{noteId}": {
+      "schema": { "$ref": "#/entities/MemberNoteRecord" },
+      "description": "Admin-only internal operational notes per member (zero client read access)."
+    },
+    "/adminTaskResolutions/{resolutionId}": {
+      "schema": { "$ref": "#/entities/AdminTaskResolutionRecord" },
+      "description": "Audited task resolution records for the admin operational task center."
+    },
+    "/securityEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/SecurityEventRecord" },
+      "description": "Append-only operational security events for the Security Center."
+    },
+    "/communicationTemplates/{templateId}": {
+      "schema": { "$ref": "#/entities/CommunicationTemplate" },
+      "description": "Saved reusable templates for Dulzara Rewards Communications Center."
+    },
+    "/communicationLogs/{logId}": {
+      "schema": { "$ref": "#/entities/CommunicationLog" },
+      "description": "Immutable delivery audit logs for in-app, email, and WhatsApp communications."
     }
   }
 }

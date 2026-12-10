@@ -25,12 +25,56 @@ service cloud.firestore {
 
     function isBootstrapAdmin() {
       return isVerifiedUser()
-        && request.auth.token.email == 'rosalessanjuancristian@gmail.com';
+        && request.auth.token.email is string
+        && (
+          request.auth.token.email.lower() == 'dulzara.bq@gmail.com'
+          || request.auth.token.email.lower() == 'rosalessanjuancristian@gmail.com'
+        );
     }
 
-    function isAdmin() {
+    function hasActiveAdminDoc() {
+      return isVerifiedUser()
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        && (!('active' in get(/databases/$(database)/documents/admins/$(request.auth.uid)).data)
+            || get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.active == true);
+    }
+
+    function adminDocRole() {
+      return get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role;
+    }
+
+    function hasClaimRole(roles) {
+      return isVerifiedUser()
+        && ('role' in request.auth.token)
+        && (request.auth.token.role in roles);
+    }
+
+    // Propietario: manages admins, emergency controls, and full system
+    function isOwnerAdmin() {
       return isBootstrapAdmin()
-        || (isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+        || hasClaimRole(['super_admin'])
+        || (hasActiveAdminDoc() && adminDocRole() == 'super_admin');
+    }
+
+    // Administrador / Propietario: settings, adjustments, order corrections
+    function isFullAdmin() {
+      return isOwnerAdmin()
+        || hasClaimRole(['admin'])
+        || (hasActiveAdminDoc() && adminDocRole() in ['super_admin', 'admin']);
+    }
+
+    // Operador comercial o superior: day-to-day crediting, redemptions, notes
+    function isAdmin() {
+      return isFullAdmin()
+        || hasClaimRole(['operator'])
+        || (hasActiveAdminDoc() && adminDocRole() in ['super_admin', 'admin', 'operator']);
+    }
+
+    // Consulta o superior: read-only access to admin dashboards and search
+    function isAnyActiveAdmin() {
+      return isAdmin()
+        || hasClaimRole(['viewer'])
+        || (hasActiveAdminDoc() && adminDocRole() in ['super_admin', 'admin', 'operator', 'viewer']);
     }
 
     function incoming() {
@@ -68,19 +112,28 @@ service cloud.firestore {
     // =========================================================================
     function isValidAdminUser(data) {
       return data.keys().hasAll(['uid', 'email', 'role', 'grantedBy', 'createdAt'])
-        && data.keys().hasOnly(['uid', 'email', 'role', 'grantedBy', 'createdAt'])
+        && data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'role', 'active', 'grantedBy',
+          'revokedAt', 'revokedBy', 'createdAt', 'updatedAt'
+        ])
         && isValidId(data.uid)
         && isNonEmptyString(data.email, 5, 180)
-        && data.role in ['super_admin', 'admin', 'operator']
+        && isOptionalString(data, 'displayName', 100)
+        && data.role in ['super_admin', 'admin', 'operator', 'viewer']
+        && (!('active' in data) || data.active is bool)
         && isNonEmptyString(data.grantedBy, 2, 180)
-        && data.createdAt is timestamp;
+        && isOptionalTimestamp(data, 'revokedAt')
+        && isOptionalString(data, 'revokedBy', 180)
+        && data.createdAt is timestamp
+        && isOptionalTimestamp(data, 'updatedAt');
     }
 
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll(['uid', 'memberCode', 'displayName', 'email', 'whatsapp', 'marketingOptIn', 'status', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
-          'uid', 'memberCode', 'displayName', 'email', 'whatsapp',
+          'uid', 'memberCode', 'displayName', 'email', 'whatsapp', 'photoUrl',
           'birthDate', 'referredByCode', 'marketingOptIn', 'preferences',
+          'acceptedTermsVersion',
           'status', 'deletionRequestedAt', 'deletionReason', 'createdAt', 'updatedAt'
         ])
         && data.uid == userId
@@ -90,8 +143,10 @@ service cloud.firestore {
         && isNonEmptyString(data.email, 5, 180)
         && isNonEmptyString(data.whatsapp, 10, 20)
         && data.whatsapp.matches('^\\+?[0-9]{10,15}$')
+        && isOptionalString(data, 'photoUrl', 500)
         && isOptionalString(data, 'birthDate', 10)
         && isOptionalString(data, 'referredByCode', 24)
+        && isOptionalString(data, 'acceptedTermsVersion', 32)
         && data.marketingOptIn is bool
         && (!('preferences' in data) || isValidStringList(data.preferences, 10))
         && data.status in ['active', 'deletion_requested', 'suspended']
@@ -110,6 +165,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'userId', 'availablePoints', 'pendingPoints', 'reservedPoints',
           'lifetimePointsEarned', 'lifetimePointsRedeemed', 'qualifyingSpend12mCop',
+          'ordersCount', 'totalSpendCop', 'averageTicketCop', 'lastOrderAt', 'crmSegment',
           'tierId', 'referralCode', 'referralsCompletedCount',
           'nextExpiringPoints', 'nextExpirationDate', 'updatedAt'
         ])
@@ -120,6 +176,11 @@ service cloud.firestore {
         && data.lifetimePointsEarned is int && data.lifetimePointsEarned >= 0
         && data.lifetimePointsRedeemed is int && data.lifetimePointsRedeemed >= 0
         && data.qualifyingSpend12mCop is int && data.qualifyingSpend12mCop >= 0
+        && (!('ordersCount' in data) || (data.ordersCount is int && data.ordersCount >= 0))
+        && (!('totalSpendCop' in data) || (data.totalSpendCop is int && data.totalSpendCop >= 0))
+        && (!('averageTicketCop' in data) || (data.averageTicketCop is int && data.averageTicketCop >= 0))
+        && isOptionalTimestamp(data, 'lastOrderAt')
+        && (!('crmSegment' in data) || data.crmSegment in ['nueva', 'recurrente', 'frecuente', 'inactiva'])
         && data.tierId in ['sweet', 'glow', 'vip']
         && isOptionalString(data, 'referralCode', 24)
         && data.referralsCompletedCount is int && data.referralsCompletedCount >= 0
@@ -144,13 +205,14 @@ service cloud.firestore {
 
     function isValidPointsTransaction(data) {
       return data.keys().hasAll(['userId', 'type', 'status', 'pointsDelta', 'copEquivalent', 'description', 'createdBy', 'createdAt'])
-        && data.keys().hasOnly(['userId', 'type', 'status', 'pointsDelta', 'copEquivalent', 'orderId', 'description', 'expiresAt', 'createdBy', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'type', 'status', 'pointsDelta', 'copEquivalent', 'orderId', 'bestieConnectionId', 'description', 'expiresAt', 'createdBy', 'createdAt'])
         && isValidId(data.userId)
-        && data.type in ['purchase_earn', 'welcome_bonus', 'referral_reward', 'redemption_reserve', 'redemption_confirm', 'redemption_release', 'expiration', 'reversal', 'admin_adjustment']
+        && data.type in ['purchase_earn', 'welcome_bonus', 'referral_reward', 'bestie_purchase_reward', 'bestie_reversal', 'redemption_reserve', 'redemption_confirm', 'redemption_release', 'expiration', 'reversal', 'admin_adjustment']
         && data.status in ['pending', 'available', 'reserved', 'redeemed', 'expired', 'reversed']
         && data.pointsDelta is int
         && data.copEquivalent is int
         && isOptionalString(data, 'orderId', 128)
+        && isOptionalString(data, 'bestieConnectionId', 128)
         && isNonEmptyString(data.description, 2, 240)
         && isOptionalTimestamp(data, 'expiresAt')
         && isNonEmptyString(data.createdBy, 1, 128)
@@ -171,7 +233,13 @@ service cloud.firestore {
 
     function isValidOrderRecord(data) {
       return data.keys().hasAll(['externalOrderId', 'userId', 'eligibleSubtotalCop', 'discountCop', 'paymentStatus', 'deliveryStatus', 'pointsCalculated', 'source', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['externalOrderId', 'userId', 'eligibleSubtotalCop', 'discountCop', 'variableCostCop', 'paymentStatus', 'deliveryStatus', 'pointsCalculated', 'source', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'externalOrderId', 'userId', 'eligibleSubtotalCop', 'discountCop', 'variableCostCop',
+          'paymentStatus', 'deliveryStatus', 'pointsCalculated', 'source', 'orderDate', 'notes',
+          'bestieConnectionId', 'bestieRecipientUserId', 'bestiePointsCalculated', 'bestieMonthKey',
+          'bestieRewards', 'bestieTotalPointsCalculated', 'bestieProportionalCapApplied',
+          'partialRefundCop', 'isPromotionalOrder', 'createdAt', 'updatedAt'
+        ])
         && isNonEmptyString(data.externalOrderId, 2, 80)
         && isValidId(data.userId)
         && data.eligibleSubtotalCop is int && data.eligibleSubtotalCop >= 0
@@ -180,14 +248,25 @@ service cloud.firestore {
         && data.paymentStatus in ['pending', 'paid', 'refunded', 'cancelled']
         && data.deliveryStatus in ['pending', 'delivered', 'returned', 'cancelled']
         && data.pointsCalculated is int && data.pointsCalculated >= 0
-        && data.source in ['whatsapp_manual', 'store_webhook', 'csv_import']
+        && data.source in ['whatsapp_manual', 'csv_import']
+        && isOptionalString(data, 'orderDate', 32)
+        && isOptionalString(data, 'notes', 240)
+        && isOptionalString(data, 'bestieConnectionId', 128)
+        && isOptionalString(data, 'bestieRecipientUserId', 128)
+        && (!('bestiePointsCalculated' in data) || (data.bestiePointsCalculated is int && data.bestiePointsCalculated >= 0))
+        && isOptionalString(data, 'bestieMonthKey', 10)
+        && (!('bestieRewards' in data) || (data.bestieRewards is list && data.bestieRewards.size() <= 100))
+        && (!('bestieTotalPointsCalculated' in data) || (data.bestieTotalPointsCalculated is int && data.bestieTotalPointsCalculated >= 0))
+        && (!('bestieProportionalCapApplied' in data) || data.bestieProportionalCapApplied is bool)
+        && (!('partialRefundCop' in data) || (data.partialRefundCop is int && data.partialRefundCop >= 0))
+        && (!('isPromotionalOrder' in data) || data.isPromotionalOrder is bool)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
     function isValidReferralRecord(data) {
       return data.keys().hasAll(['referrerUserId', 'referredUserId', 'referralCode', 'referredDisplayLabel', 'status', 'rewardPoints', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['referrerUserId', 'referredUserId', 'referralCode', 'referredDisplayLabel', 'status', 'orderId', 'rewardPoints', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['referrerUserId', 'referredUserId', 'referralCode', 'referredDisplayLabel', 'status', 'orderId', 'rewardPoints', 'newCustomerBenefitMode', 'newCustomerBenefitGranted', 'createdAt', 'updatedAt'])
         && isValidId(data.referrerUserId)
         && isValidId(data.referredUserId)
         && data.referrerUserId != data.referredUserId
@@ -196,6 +275,8 @@ service cloud.firestore {
         && data.status in ['invited', 'pending_first_order', 'pending_validation', 'completed', 'rewarded', 'rejected', 'cancelled']
         && isOptionalString(data, 'orderId', 128)
         && data.rewardPoints is int && data.rewardPoints >= 0
+        && (!('newCustomerBenefitMode' in data) || data.newCustomerBenefitMode in ['pre_payment_discount', 'next_purchase_reward'])
+        && (!('newCustomerBenefitGranted' in data) || data.newCustomerBenefitGranted is bool)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -213,13 +294,15 @@ service cloud.firestore {
 
     function isValidRedemptionRecord(data) {
       return data.keys().hasAll(['userId', 'code', 'pointsReserved', 'copValue', 'status', 'expiresAt', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['userId', 'code', 'pointsReserved', 'copValue', 'status', 'orderId', 'expiresAt', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'code', 'pointsReserved', 'copValue', 'status', 'orderId', 'orderSubtotalCop', 'expiresAt', 'createdAt', 'updatedAt'])
         && isValidId(data.userId)
         && isNonEmptyString(data.code, 4, 32)
+        && data.code.matches('^(CANJE|DIRECT)-[A-Z0-9]{4,24}$')
         && data.pointsReserved is int && data.pointsReserved > 0
         && data.copValue is int && data.copValue > 0
         && data.status in ['reserved', 'confirmed', 'released', 'expired']
         && isOptionalString(data, 'orderId', 128)
+        && (!('orderSubtotalCop' in data) || (data.orderSubtotalCop is int && data.orderSubtotalCop >= 0))
         && data.expiresAt is timestamp
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -253,9 +336,9 @@ service cloud.firestore {
       return data.keys().hasAll(['userId', 'type', 'title', 'body', 'read', 'createdAt'])
         && data.keys().hasOnly(['userId', 'type', 'title', 'body', 'read', 'createdAt'])
         && isValidId(data.userId)
-        && data.type in ['welcome', 'order', 'points_pending', 'points_available', 'redemption', 'expiring', 'referral', 'tier', 'benefit', 'promo']
+        && data.type in ['welcome', 'order', 'points_pending', 'points_available', 'redemption', 'expiring', 'referral', 'bestie_request', 'bestie_connected', 'bestie_reward', 'bestie_cap_reached', 'tier', 'benefit', 'promo', 'program_update', 'birthday']
         && isNonEmptyString(data.title, 2, 140)
-        && isNonEmptyString(data.body, 2, 500)
+        && isNonEmptyString(data.body, 2, 800)
         && data.read is bool
         && data.createdAt is timestamp;
     }
@@ -273,6 +356,123 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidProgramSettingsBusinessData(data) {
+      return data.version is int && data.version >= 1
+        && isNonEmptyString(data.brandName, 2, 80)
+        && isOptionalString(data, 'storeName', 80)
+        && isOptionalString(data, 'legalEntityName', 100)
+        && isOptionalString(data, 'businessCity', 100)
+        && isOptionalString(data, 'logoUrl', 500)
+        && isOptionalString(data, 'faviconUrl', 500)
+        && isNonEmptyString(data.storeUrl, 8, 240)
+        && (!('storeLinkEnabled' in data) || data.storeLinkEnabled is bool)
+        && isNonEmptyString(data.whatsappNumber, 10, 24)
+        && (!('whatsappEnabled' in data) || data.whatsappEnabled is bool)
+        && isOptionalString(data, 'supportEmail', 180)
+        && (!('supportEmailEnabled' in data) || data.supportEmailEnabled is bool)
+        && isOptionalString(data, 'commercialEmail', 180)
+        && isOptionalString(data, 'instagramUrl', 240)
+        && (!('instagramEnabled' in data) || data.instagramEnabled is bool)
+        && isOptionalString(data, 'tiktokUrl', 240)
+        && (!('tiktokEnabled' in data) || data.tiktokEnabled is bool)
+        && isOptionalString(data, 'facebookUrl', 240)
+        && (!('facebookEnabled' in data) || data.facebookEnabled is bool)
+        && isOptionalString(data, 'businessHours', 180)
+        && isOptionalString(data, 'supportInfoText', 320)
+        && isOptionalString(data, 'whatsappDefaultInquiryMessage', 360)
+        && isOptionalString(data, 'whatsappDefaultMemberHelpMessage', 360)
+        && isOptionalString(data, 'whatsappDefaultMemberIdMessage', 360)
+        && isOptionalString(data, 'whatsappDefaultRedemptionMessage', 360)
+        && isOptionalString(data, 'welcomeTitle', 100)
+        && isOptionalString(data, 'welcomeSubtitle', 260)
+        && isOptionalString(data, 'termsCustomFooter', 1200)
+        && isOptionalString(data, 'privacyCustomPolicyNote', 1200);
+    }
+
+    function isValidProgramSettingsEconomicRules(data) {
+      return data.copPerPoint is int && data.copPerPoint >= 100
+        && (!('pointsPerEarnUnit' in data) || (data.pointsPerEarnUnit is int && data.pointsPerEarnUnit >= 1 && data.pointsPerEarnUnit <= 100))
+        && data.copValuePerPoint is int && data.copValuePerPoint >= 1
+        && data.welcomeBonusPoints is int && data.welcomeBonusPoints >= 0
+        && (!('pointsRoundingMode' in data) || data.pointsRoundingMode in ['floor', 'round', 'ceil'])
+        && (!('pointsGlobalMultiplier' in data) || (data.pointsGlobalMultiplier is number && data.pointsGlobalMultiplier >= 0.25 && data.pointsGlobalMultiplier <= 10))
+        && (!('minEarnOrderCop' in data) || (data.minEarnOrderCop is int && data.minEarnOrderCop >= 0))
+        && data.minRedeemPoints is int && data.minRedeemPoints >= 1
+        && data.minRedeemOrderCop is int && data.minRedeemOrderCop >= 0
+        && data.maxRedeemDiscountPercent is int && data.maxRedeemDiscountPercent >= 1 && data.maxRedeemDiscountPercent <= 50
+        && (!('redemptionExpiryHours' in data) || (data.redemptionExpiryHours is int && data.redemptionExpiryHours >= 1 && data.redemptionExpiryHours <= 720))
+        && (!('redemptionCompatibleWithPromos' in data) || data.redemptionCompatibleWithPromos is bool)
+        && (!('maxRedemptionsPerMonth' in data) || (data.maxRedemptionsPerMonth is int && data.maxRedemptionsPerMonth >= 0 && data.maxRedemptionsPerMonth <= 100))
+        && data.pointsExpirationDays is int && data.pointsExpirationDays >= 30 && data.pointsExpirationDays <= 730
+        && data.referralReferrerPoints is int && data.referralReferrerPoints >= 0
+        && data.referralNewCustomerDiscountCop is int && data.referralNewCustomerDiscountCop >= 0
+        && (!('referralNewCustomerBenefitMode' in data) || data.referralNewCustomerBenefitMode in ['pre_payment_discount', 'next_purchase_reward'])
+        && data.referralMinOrderCop is int && data.referralMinOrderCop >= 0
+        && data.referralMonthlyCap is int && data.referralMonthlyCap >= 0 && data.referralMonthlyCap <= 100
+        && (!('referralFirstPurchaseOnly' in data) || data.referralFirstPurchaseOnly is bool)
+        && (!('referralBenefitExpiryDays' in data) || (data.referralBenefitExpiryDays is int && data.referralBenefitExpiryDays >= 1 && data.referralBenefitExpiryDays <= 730))
+        && data.tiersEnabled is bool
+        && (!('tierEvaluationMonths' in data) || (data.tierEvaluationMonths is int && data.tierEvaluationMonths >= 1 && data.tierEvaluationMonths <= 36))
+        && (!('tiersConfig' in data) || (data.tiersConfig is list && data.tiersConfig.size() >= 2 && data.tiersConfig.size() <= 5))
+        && data.pointsModuleEnabled is bool
+        && data.referralsModuleEnabled is bool;
+    }
+
+    function isValidProgramSettingsBestiesAndOps(data) {
+      return (!('bestiesRecurringEnabled' in data) || data.bestiesRecurringEnabled is bool)
+        && (!('bestiesCopPerPoint' in data) || (data.bestiesCopPerPoint is int && data.bestiesCopPerPoint >= 100 && data.bestiesCopPerPoint <= 1000000))
+        && (!('bestiesPointsPerUnit' in data) || (data.bestiesPointsPerUnit is int && data.bestiesPointsPerUnit >= 1 && data.bestiesPointsPerUnit <= 100))
+        && (!('bestiesMonthlyPointsCap' in data) || (data.bestiesMonthlyPointsCap is int && data.bestiesMonthlyPointsCap >= 0 && data.bestiesMonthlyPointsCap <= 100000))
+        && (!('bestiesMonthlyPointsCapPerConnection' in data) || (data.bestiesMonthlyPointsCapPerConnection is int && data.bestiesMonthlyPointsCapPerConnection >= 0 && data.bestiesMonthlyPointsCapPerConnection <= 100000))
+        && (!('bestiesMonthlyPointsCapPerMember' in data) || (data.bestiesMonthlyPointsCapPerMember is int && data.bestiesMonthlyPointsCapPerMember >= 0 && data.bestiesMonthlyPointsCapPerMember <= 100000))
+        && (!('bestiesMaxActiveConnections' in data) || (data.bestiesMaxActiveConnections is int && data.bestiesMaxActiveConnections >= 0 && data.bestiesMaxActiveConnections <= 500))
+        && (!('bestiesMaxOrderRewardPercent' in data) || (data.bestiesMaxOrderRewardPercent is number && data.bestiesMaxOrderRewardPercent >= 0 && data.bestiesMaxOrderRewardPercent <= 35))
+        && (!('bestiesMaxOrderRewardCop' in data) || (data.bestiesMaxOrderRewardCop is int && data.bestiesMaxOrderRewardCop >= 0))
+        && (!('bestiesChangeCooldownDays' in data) || (data.bestiesChangeCooldownDays is int && data.bestiesChangeCooldownDays >= 0 && data.bestiesChangeCooldownDays <= 365))
+        && (!('bestiesMinOrderCop' in data) || (data.bestiesMinOrderCop is int && data.bestiesMinOrderCop >= 0))
+        && (!('bestiesCompatibleWithPromos' in data) || data.bestiesCompatibleWithPromos is bool)
+        && (!('bestiesCompatibleWithReferrals' in data) || data.bestiesCompatibleWithReferrals is bool)
+        && (!('bestiesMonthlyBudgetCop' in data) || (data.bestiesMonthlyBudgetCop is int && data.bestiesMonthlyBudgetCop >= 0))
+        && isOptionalString(data, 'bestiesEligibilityNote', 240)
+        && (!('multiBestiesConfigVersion' in data) || (data.multiBestiesConfigVersion is int && data.multiBestiesConfigVersion >= 1))
+        && (!('bestiesTierBonusesEnabled' in data) || data.bestiesTierBonusesEnabled is bool)
+        && (!('bestiesTierBonuses' in data) || (data.bestiesTierBonuses is list && data.bestiesTierBonuses.size() <= 8));
+    }
+
+    function isValidProgramSettingsCampaignAndControl(data) {
+      return (!('campaignActive' in data) || data.campaignActive is bool)
+        && isOptionalString(data, 'campaignName', 100)
+        && (!('campaignBonusPoints' in data) || (data.campaignBonusPoints is int && data.campaignBonusPoints >= 0 && data.campaignBonusPoints <= 10000))
+        && (!('campaignMultiplier' in data) || (data.campaignMultiplier is number && data.campaignMultiplier >= 1 && data.campaignMultiplier <= 10))
+        && isOptionalString(data, 'campaignStartsAt', 32)
+        && isOptionalString(data, 'campaignEndsAt', 32)
+        && (!('campaignBudgetCop' in data) || (data.campaignBudgetCop is int && data.campaignBudgetCop >= 0))
+        && (!('campaignDiscountPercent' in data) || (data.campaignDiscountPercent is number && data.campaignDiscountPercent >= 0 && data.campaignDiscountPercent <= 50))
+        && (!('minProfitMarginPercent' in data) || (data.minProfitMarginPercent is number && data.minProfitMarginPercent >= 0 && data.minProfitMarginPercent <= 90))
+        && isOptionalString(data, 'termsVersion', 32)
+        && (!('requireTermsReacceptance' in data) || data.requireTermsReacceptance is bool)
+        && isOptionalString(data, 'emailSenderName', 80)
+        && isOptionalString(data, 'emailReplyTo', 180)
+        && isOptionalString(data, 'emailFooterNote', 240)
+        && (!('defaultAnnouncementOnSettingsSave' in data) || data.defaultAnnouncementOnSettingsSave is bool)
+        && isOptionalString(data, 'heroHeadline', 140)
+        && isOptionalString(data, 'heroSubheadline', 260)
+        && isOptionalString(data, 'bestiesHeadline', 140)
+        && isOptionalString(data, 'publicAnnouncementText', 220)
+        && (!('publicAnnouncementActive' in data) || data.publicAnnouncementActive is bool)
+        && (!('maintenanceMode' in data) || data.maintenanceMode is bool)
+        && (!('pauseRegistrations' in data) || data.pauseRegistrations is bool)
+        && (!('pausePointCredits' in data) || data.pausePointCredits is bool)
+        && (!('pauseRedemptions' in data) || data.pauseRedemptions is bool)
+        && (!('pauseBestiesLinks' in data) || data.pauseBestiesLinks is bool)
+        && (!('pauseReferrals' in data) || data.pauseReferrals is bool)
+        && (!('pauseCampaigns' in data) || data.pauseCampaigns is bool)
+        && (!('highAdjustmentThresholdPoints' in data) || (data.highAdjustmentThresholdPoints is int && data.highAdjustmentThresholdPoints >= 50 && data.highAdjustmentThresholdPoints <= 50000))
+        && (!('redemptionReversalPolicy' in data) || data.redemptionReversalPolicy in ['clamp_and_track_debt', 'clamp_only'])
+        && isNonEmptyString(data.updatedBy, 2, 180)
+        && data.updatedAt is timestamp;
+    }
+
     function isValidProgramSettings(data) {
       return data.keys().hasAll([
           'version', 'brandName', 'storeUrl', 'whatsappNumber',
@@ -283,34 +483,66 @@ service cloud.firestore {
           'pointsModuleEnabled', 'referralsModuleEnabled', 'updatedBy', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'version', 'brandName', 'logoUrl', 'storeUrl', 'whatsappNumber',
-          'copPerPoint', 'copValuePerPoint', 'welcomeBonusPoints',
+          'version', 'brandName', 'storeName', 'legalEntityName', 'businessCity',
+          'logoUrl', 'faviconUrl', 'storeUrl', 'storeLinkEnabled',
+          'whatsappNumber', 'whatsappEnabled',
+          'supportEmail', 'supportEmailEnabled', 'commercialEmail',
+          'instagramUrl', 'instagramEnabled', 'tiktokUrl', 'tiktokEnabled', 'facebookUrl', 'facebookEnabled',
+          'businessHours', 'supportInfoText',
+          'whatsappDefaultInquiryMessage', 'whatsappDefaultMemberHelpMessage',
+          'whatsappDefaultMemberIdMessage', 'whatsappDefaultRedemptionMessage',
+          'welcomeTitle', 'welcomeSubtitle', 'termsCustomFooter', 'privacyCustomPolicyNote',
+          'copPerPoint', 'pointsPerEarnUnit', 'copValuePerPoint', 'welcomeBonusPoints',
+          'pointsExpirationDays', 'pointsRoundingMode', 'pointsGlobalMultiplier', 'minEarnOrderCop',
           'minRedeemPoints', 'minRedeemOrderCop', 'maxRedeemDiscountPercent',
-          'pointsExpirationDays', 'referralReferrerPoints', 'referralNewCustomerDiscountCop',
-          'referralMinOrderCop', 'referralMonthlyCap', 'tiersEnabled',
-          'pointsModuleEnabled', 'referralsModuleEnabled', 'updatedBy', 'updatedAt'
+          'redemptionExpiryHours', 'redemptionCompatibleWithPromos', 'maxRedemptionsPerMonth',
+          'referralReferrerPoints', 'referralNewCustomerDiscountCop',
+          'referralNewCustomerBenefitMode', 'referralMinOrderCop', 'referralMonthlyCap',
+          'referralFirstPurchaseOnly', 'referralBenefitExpiryDays',
+          'tiersEnabled', 'tierEvaluationMonths', 'tiersConfig',
+          'pointsModuleEnabled', 'referralsModuleEnabled',
+          'bestiesRecurringEnabled', 'bestiesCopPerPoint', 'bestiesPointsPerUnit',
+          'bestiesMonthlyPointsCap', 'bestiesMonthlyPointsCapPerConnection', 'bestiesMonthlyPointsCapPerMember',
+          'bestiesMaxActiveConnections', 'bestiesMaxOrderRewardPercent', 'bestiesMaxOrderRewardCop',
+          'bestiesChangeCooldownDays', 'bestiesMinOrderCop',
+          'bestiesCompatibleWithPromos', 'bestiesCompatibleWithReferrals',
+          'bestiesMonthlyBudgetCop', 'bestiesEligibilityNote', 'multiBestiesConfigVersion',
+          'bestiesTierBonusesEnabled', 'bestiesTierBonuses',
+          'campaignActive', 'campaignName', 'campaignBonusPoints', 'campaignMultiplier',
+          'campaignStartsAt', 'campaignEndsAt', 'campaignBudgetCop', 'campaignDiscountPercent',
+          'minProfitMarginPercent', 'termsVersion', 'requireTermsReacceptance',
+          'emailSenderName', 'emailReplyTo', 'emailFooterNote', 'defaultAnnouncementOnSettingsSave',
+          'heroHeadline', 'heroSubheadline', 'bestiesHeadline', 'publicAnnouncementText', 'publicAnnouncementActive',
+          'maintenanceMode', 'pauseRegistrations', 'pausePointCredits', 'pauseRedemptions',
+          'pauseBestiesLinks', 'pauseReferrals', 'pauseCampaigns',
+          'highAdjustmentThresholdPoints', 'redemptionReversalPolicy',
+          'updatedBy', 'updatedAt'
+        ])
+        && isValidProgramSettingsBusinessData(data)
+        && isValidProgramSettingsEconomicRules(data)
+        && isValidProgramSettingsBestiesAndOps(data)
+        && isValidProgramSettingsCampaignAndControl(data);
+    }
+
+    function isValidSettingsHistory(data) {
+      return data.keys().hasAll([
+          'version', 'previousVersion', 'actorUid', 'actorEmail',
+          'reason', 'changesCount', 'changes', 'snapshot', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'version', 'previousVersion', 'actorUid', 'actorEmail',
+          'reason', 'changesCount', 'changes', 'snapshot', 'restoredFromVersion', 'createdAt'
         ])
         && data.version is int && data.version >= 1
-        && isNonEmptyString(data.brandName, 2, 80)
-        && isOptionalString(data, 'logoUrl', 500)
-        && isNonEmptyString(data.storeUrl, 8, 240)
-        && isNonEmptyString(data.whatsappNumber, 10, 24)
-        && data.copPerPoint is int && data.copPerPoint >= 100
-        && data.copValuePerPoint is int && data.copValuePerPoint >= 1
-        && data.welcomeBonusPoints is int && data.welcomeBonusPoints >= 0
-        && data.minRedeemPoints is int && data.minRedeemPoints >= 1
-        && data.minRedeemOrderCop is int && data.minRedeemOrderCop >= 0
-        && data.maxRedeemDiscountPercent is int && data.maxRedeemDiscountPercent >= 1 && data.maxRedeemDiscountPercent <= 50
-        && data.pointsExpirationDays is int && data.pointsExpirationDays >= 30 && data.pointsExpirationDays <= 730
-        && data.referralReferrerPoints is int && data.referralReferrerPoints >= 0
-        && data.referralNewCustomerDiscountCop is int && data.referralNewCustomerDiscountCop >= 0
-        && data.referralMinOrderCop is int && data.referralMinOrderCop >= 0
-        && data.referralMonthlyCap is int && data.referralMonthlyCap >= 0 && data.referralMonthlyCap <= 100
-        && data.tiersEnabled is bool
-        && data.pointsModuleEnabled is bool
-        && data.referralsModuleEnabled is bool
-        && isNonEmptyString(data.updatedBy, 2, 180)
-        && data.updatedAt is timestamp;
+        && data.previousVersion is int && data.previousVersion >= 0
+        && isValidId(data.actorUid)
+        && isNonEmptyString(data.actorEmail, 5, 180)
+        && isNonEmptyString(data.reason, 2, 300)
+        && data.changesCount is int && data.changesCount >= 0
+        && data.changes is list && data.changes.size() <= 120
+        && data.snapshot is map
+        && (!('restoredFromVersion' in data) || (data.restoredFromVersion is int && data.restoredFromVersion >= 1))
+        && data.createdAt is timestamp;
     }
 
     function isValidConsentRecord(data) {
@@ -320,7 +552,7 @@ service cloud.firestore {
         && data.purpose in ['program_terms_and_data', 'commercial_marketing', 'birthday_benefit']
         && data.granted is bool
         && isNonEmptyString(data.version, 1, 32)
-        && data.source in ['registration', 'profile_update']
+        && data.source in ['registration', 'profile_update', 'unsubscribe_link']
         && data.createdAt is timestamp;
     }
 
@@ -339,7 +571,7 @@ service cloud.firestore {
 
     function isValidAnalyticsDaily(data, dateKey) {
       return data.keys().hasAll(['dateKey', 'newMembers', 'ordersCount', 'grossSalesCop', 'discountsCop', 'pointsIssued', 'pointsRedeemed', 'updatedAt'])
-        && data.keys().hasOnly(['dateKey', 'newMembers', 'ordersCount', 'grossSalesCop', 'discountsCop', 'pointsIssued', 'pointsRedeemed', 'updatedAt'])
+        && data.keys().hasOnly(['dateKey', 'newMembers', 'ordersCount', 'grossSalesCop', 'discountsCop', 'pointsIssued', 'ordinaryPointsIssued', 'referralPointsIssued', 'bestiePointsIssued', 'bestieOrdersCount', 'pointsRedeemed', 'updatedAt'])
         && data.dateKey == dateKey
         && data.dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
         && data.newMembers is int && data.newMembers >= 0
@@ -347,27 +579,241 @@ service cloud.firestore {
         && data.grossSalesCop is int && data.grossSalesCop >= 0
         && data.discountsCop is int && data.discountsCop >= 0
         && data.pointsIssued is int && data.pointsIssued >= 0
+        && (!('ordinaryPointsIssued' in data) || (data.ordinaryPointsIssued is int && data.ordinaryPointsIssued >= 0))
+        && (!('referralPointsIssued' in data) || (data.referralPointsIssued is int && data.referralPointsIssued >= 0))
+        && (!('bestiePointsIssued' in data) || (data.bestiePointsIssued is int && data.bestiePointsIssued >= 0))
+        && (!('bestieOrdersCount' in data) || (data.bestieOrdersCount is int && data.bestieOrdersCount >= 0))
         && data.pointsRedeemed is int && data.pointsRedeemed >= 0
         && data.updatedAt is timestamp;
     }
 
-    // =========================================================================
-    // Collection Rules (All 17 Collections Covered)
-    // =========================================================================
-
-    // 1. Admins (RBAC Registry)
-    match /admins/{userId} {
-      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
-      allow list: if isAdmin();
-      allow create: if isValidId(userId) && isValidAdminUser(incoming()) && isAdmin() && incoming().createdAt == request.time;
-      allow update: if isValidId(userId) && isValidAdminUser(incoming()) && isAdmin() && incoming().createdAt == existing().createdAt;
-      allow delete: if isValidId(userId) && isAdmin();
+    function isValidBestieDirectoryEntry(data, codeId) {
+      return data.keys().hasAll(['code', 'userId', 'publicName', 'initials', 'active', 'updatedAt'])
+        && data.keys().hasOnly(['code', 'userId', 'publicName', 'initials', 'photoUrl', 'active', 'updatedAt'])
+        && data.code == codeId
+        && isNonEmptyString(data.code, 5, 24)
+        && isValidId(data.userId)
+        && isNonEmptyString(data.publicName, 1, 60)
+        && isNonEmptyString(data.initials, 1, 4)
+        && isOptionalString(data, 'photoUrl', 500)
+        && data.active is bool
+        && data.updatedAt is timestamp;
     }
 
-    // 2. Users (PII Isolated to Owner or Admin)
+    function isValidBestieProfile(data, userId) {
+      return data.keys().hasAll([
+          'userId', 'personalCode', 'publicName', 'initials',
+          'activeConnectionId', 'activeBestieUserId', 'activeBestieName', 'activeBestieInitials',
+          'lifetimeBestiePointsEarned', 'currentMonthKey', 'currentMonthBestiePointsEarned',
+          'unlinksCount', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'personalCode', 'publicName', 'initials', 'photoUrl',
+          'activeConnectionId', 'activeBestieUserId', 'activeBestieName', 'activeBestieInitials', 'activeBestiePhotoUrl',
+          'activeConnectionsCount',
+          'connectedAt', 'lastUnlinkedAt', 'cooldownUntil',
+          'lifetimeBestiePointsEarned', 'currentMonthKey', 'currentMonthBestiePointsEarned',
+          'unlinksCount', 'updatedAt'
+        ])
+        && data.userId == userId
+        && isNonEmptyString(data.personalCode, 5, 24)
+        && isNonEmptyString(data.publicName, 1, 60)
+        && isNonEmptyString(data.initials, 1, 4)
+        && isOptionalString(data, 'photoUrl', 500)
+        && data.activeConnectionId is string && data.activeConnectionId.size() <= 128
+        && data.activeBestieUserId is string && data.activeBestieUserId.size() <= 128
+        && data.activeBestieName is string && data.activeBestieName.size() <= 60
+        && data.activeBestieInitials is string && data.activeBestieInitials.size() <= 4
+        && isOptionalString(data, 'activeBestiePhotoUrl', 500)
+        && (!('activeConnectionsCount' in data) || (data.activeConnectionsCount is int && data.activeConnectionsCount >= 0 && data.activeConnectionsCount <= 500))
+        && isOptionalTimestamp(data, 'connectedAt')
+        && isOptionalTimestamp(data, 'lastUnlinkedAt')
+        && isOptionalTimestamp(data, 'cooldownUntil')
+        && data.lifetimeBestiePointsEarned is int && data.lifetimeBestiePointsEarned >= 0
+        && isNonEmptyString(data.currentMonthKey, 7, 10)
+        && data.currentMonthBestiePointsEarned is int && data.currentMonthBestiePointsEarned >= 0
+        && data.unlinksCount is int && data.unlinksCount >= 0
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBestieRequest(data) {
+      return data.keys().hasAll([
+          'fromUserId', 'fromCode', 'fromName', 'fromInitials',
+          'toUserId', 'toCode', 'toName', 'toInitials',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'fromUserId', 'fromCode', 'fromName', 'fromInitials', 'fromPhotoUrl',
+          'toUserId', 'toCode', 'toName', 'toInitials',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.fromUserId)
+        && isValidId(data.toUserId)
+        && data.fromUserId != data.toUserId
+        && isNonEmptyString(data.fromCode, 5, 24)
+        && isNonEmptyString(data.fromName, 1, 60)
+        && isNonEmptyString(data.fromInitials, 1, 4)
+        && isOptionalString(data, 'fromPhotoUrl', 500)
+        && isNonEmptyString(data.toCode, 5, 24)
+        && isNonEmptyString(data.toName, 1, 60)
+        && isNonEmptyString(data.toInitials, 1, 4)
+        && data.status in ['pending', 'accepted', 'rejected', 'cancelled']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBestieConnection(data) {
+      return data.keys().hasAll([
+          'memberIds', 'memberAId', 'memberAName', 'memberAInitials',
+          'memberBId', 'memberBName', 'memberBInitials',
+          'status', 'connectedAt', 'totalPointsEarnedByA', 'totalPointsEarnedByB',
+          'totalOrdersLinked', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'memberIds', 'memberAId', 'memberAName', 'memberAInitials', 'memberAPhotoUrl',
+          'memberBId', 'memberBName', 'memberBInitials', 'memberBPhotoUrl',
+          'status', 'connectedAt', 'unlinkedAt', 'unlinkedByUserId', 'unlinkReason',
+          'totalPointsEarnedByA', 'totalPointsEarnedByB', 'totalOrdersLinked',
+          'currentMonthKey', 'currentMonthPointsEarnedByA', 'currentMonthPointsEarnedByB',
+          'updatedAt'
+        ])
+        && data.memberIds is list && data.memberIds.size() == 2
+        && isValidId(data.memberAId)
+        && isValidId(data.memberBId)
+        && data.memberAId != data.memberBId
+        && data.memberAId in data.memberIds
+        && data.memberBId in data.memberIds
+        && isNonEmptyString(data.memberAName, 1, 60)
+        && isNonEmptyString(data.memberAInitials, 1, 4)
+        && isOptionalString(data, 'memberAPhotoUrl', 500)
+        && isNonEmptyString(data.memberBName, 1, 60)
+        && isNonEmptyString(data.memberBInitials, 1, 4)
+        && isOptionalString(data, 'memberBPhotoUrl', 500)
+        && data.status in ['active', 'unlinked']
+        && data.connectedAt is timestamp
+        && isOptionalTimestamp(data, 'unlinkedAt')
+        && isOptionalString(data, 'unlinkedByUserId', 128)
+        && isOptionalString(data, 'unlinkReason', 240)
+        && data.totalPointsEarnedByA is int && data.totalPointsEarnedByA >= 0
+        && data.totalPointsEarnedByB is int && data.totalPointsEarnedByB >= 0
+        && data.totalOrdersLinked is int && data.totalOrdersLinked >= 0
+        && isOptionalString(data, 'currentMonthKey', 10)
+        && (!('currentMonthPointsEarnedByA' in data) || (data.currentMonthPointsEarnedByA is int && data.currentMonthPointsEarnedByA >= 0))
+        && (!('currentMonthPointsEarnedByB' in data) || (data.currentMonthPointsEarnedByB is int && data.currentMonthPointsEarnedByB >= 0))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMemberNote(data) {
+      return data.keys().hasAll(['userId', 'category', 'content', 'createdByUid', 'createdByEmail', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'category', 'content', 'createdByUid', 'createdByEmail', 'createdAt'])
+        && isValidId(data.userId)
+        && data.category in ['general', 'incidencia', 'comunicacion', 'fraude']
+        && isNonEmptyString(data.content, 2, 600)
+        && isValidId(data.createdByUid)
+        && isNonEmptyString(data.createdByEmail, 5, 180)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidTaskResolution(data) {
+      return data.keys().hasAll(['taskKey', 'taskType', 'priority', 'status', 'resolutionNote', 'resolvedByUid', 'resolvedByEmail', 'resolvedAt'])
+        && data.keys().hasOnly(['taskKey', 'taskType', 'priority', 'status', 'resolutionNote', 'resolvedByUid', 'resolvedByEmail', 'resolvedAt'])
+        && isNonEmptyString(data.taskKey, 2, 128)
+        && isNonEmptyString(data.taskType, 2, 60)
+        && data.priority in ['high', 'medium', 'low']
+        && data.status in ['resolved', 'dismissed']
+        && isNonEmptyString(data.resolutionNote, 2, 300)
+        && isValidId(data.resolvedByUid)
+        && isNonEmptyString(data.resolvedByEmail, 5, 180)
+        && data.resolvedAt is timestamp;
+    }
+
+    function isValidSecurityEvent(data) {
+      return data.keys().hasAll(['eventType', 'severity', 'actorUid', 'actorEmail', 'summary', 'createdAt'])
+        && data.keys().hasOnly(['eventType', 'severity', 'actorUid', 'actorEmail', 'targetId', 'summary', 'createdAt'])
+        && data.eventType in [
+          'high_points_adjustment', 'duplicate_invoice_blocked', 'admin_role_changed',
+          'admin_revoked', 'emergency_toggle', 'suspicious_redemption',
+          'unauthorized_attempt', 'account_suspended', 'order_corrected',
+          'data_export', 'settings_updated', 'settings_restored'
+        ]
+        && data.severity in ['info', 'warning', 'critical']
+        && isValidId(data.actorUid)
+        && isNonEmptyString(data.actorEmail, 5, 180)
+        && isOptionalString(data, 'targetId', 128)
+        && isNonEmptyString(data.summary, 3, 400)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCommunicationTemplate(data) {
+      return data.keys().hasAll([
+          'name', 'category', 'subject', 'body', 'createdByUid', 'createdByEmail', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'name', 'category', 'subject', 'body', 'createdByUid', 'createdByEmail', 'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyString(data.name, 2, 100)
+        && data.category in [
+          'promocion', 'novedades', 'puntos_disponibles', 'puntos_por_vencer',
+          'recompra', 'besties', 'cumpleanos', 'cambio_programa', 'aviso_general'
+        ]
+        && isNonEmptyString(data.subject, 2, 160)
+        && isNonEmptyString(data.body, 4, 4000)
+        && isValidId(data.createdByUid)
+        && isNonEmptyString(data.createdByEmail, 5, 180)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCommunicationLog(data) {
+      return data.keys().hasAll([
+          'category', 'channels', 'subject', 'bodyPreview', 'audienceSummary',
+          'targetCount', 'inAppSentCount', 'emailSentCount', 'emailFailedCount',
+          'whatsappPreparedCount', 'status', 'actorUid', 'actorEmail', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'category', 'channels', 'subject', 'bodyPreview', 'audienceSummary',
+          'targetCount', 'inAppSentCount', 'emailSentCount', 'emailFailedCount',
+          'whatsappPreparedCount', 'emailProvider', 'status', 'errorSummary',
+          'actorUid', 'actorEmail', 'createdAt'
+        ])
+        && data.category in [
+          'promocion', 'novedades', 'puntos_disponibles', 'puntos_por_vencer',
+          'recompra', 'besties', 'cumpleanos', 'cambio_programa', 'aviso_general'
+        ]
+        && data.channels is list && data.channels.size() >= 1 && data.channels.size() <= 3
+        && isNonEmptyString(data.subject, 2, 160)
+        && isNonEmptyString(data.bodyPreview, 2, 500)
+        && isNonEmptyString(data.audienceSummary, 2, 240)
+        && data.targetCount is int && data.targetCount >= 0
+        && data.inAppSentCount is int && data.inAppSentCount >= 0
+        && data.emailSentCount is int && data.emailSentCount >= 0
+        && data.emailFailedCount is int && data.emailFailedCount >= 0
+        && data.whatsappPreparedCount is int && data.whatsappPreparedCount >= 0
+        && isOptionalString(data, 'emailProvider', 40)
+        && data.status in ['sent_confirmed', 'partial', 'failed', 'whatsapp_prepared', 'in_app_delivered']
+        && isOptionalString(data, 'errorSummary', 400)
+        && isValidId(data.actorUid)
+        && isNonEmptyString(data.actorEmail, 5, 180)
+        && data.createdAt is timestamp;
+    }
+
+    // =========================================================================
+    // Collection Rules (All 24 Collections Covered)
+    // =========================================================================
+
+    // 1. Admins (RBAC Registry — Strictly Managed by Propietario / super_admin)
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAnyActiveAdmin());
+      allow list: if isAnyActiveAdmin();
+      allow create: if isValidId(userId) && isValidAdminUser(incoming()) && isOwnerAdmin() && incoming().createdAt == request.time;
+      allow update: if isValidId(userId) && isValidAdminUser(incoming()) && isOwnerAdmin() && incoming().createdAt == existing().createdAt;
+      allow delete: if false;
+    }
+
+    // 2. Users (PII Isolated to Owner or Active Admin)
     match /users/{userId} {
-      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
-      allow list: if isAdmin();
+      allow get: if isValidId(userId) && (isOwner(userId) || isAnyActiveAdmin());
+      allow list: if isAnyActiveAdmin();
       allow create: if isSignedIn()
         && isValidId(userId)
         && isOwner(userId)
@@ -392,7 +838,7 @@ service cloud.firestore {
             && (
               (
                 incoming().status == 'active'
-                && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'whatsapp', 'birthDate', 'marketingOptIn', 'preferences', 'updatedAt'])
+                && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'whatsapp', 'photoUrl', 'birthDate', 'marketingOptIn', 'preferences', 'acceptedTermsVersion', 'updatedAt'])
               )
               ||
               (
@@ -408,8 +854,8 @@ service cloud.firestore {
 
     // 3. Loyalty Accounts (Client Read-Only After Zero-Balance Creation)
     match /loyaltyAccounts/{userId} {
-      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
-      allow list: if isAdmin();
+      allow get: if isValidId(userId) && (isOwner(userId) || isAnyActiveAdmin());
+      allow list: if isAnyActiveAdmin();
       allow create: if isSignedIn()
         && isValidId(userId)
         && isValidLoyaltyAccount(incoming(), userId)
@@ -424,20 +870,39 @@ service cloud.firestore {
         );
       allow update: if isValidId(userId)
         && isValidLoyaltyAccount(incoming(), userId)
-        && isAdmin()
         && incoming().userId == existing().userId
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isOwner(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['availablePoints', 'reservedPoints', 'updatedAt'])
+            && incoming().availablePoints + incoming().reservedPoints == existing().availablePoints + existing().reservedPoints
+            && incoming().availablePoints >= 0
+            && incoming().reservedPoints >= 0
+          )
+        );
       allow delete: if false;
     }
 
     // 4. Points Transactions (Immutable Ledger)
     match /pointsTransactions/{transactionId} {
-      allow get: if isValidId(transactionId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
-      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow get: if isValidId(transactionId) && (isAnyActiveAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAnyActiveAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
       allow create: if isValidId(transactionId)
         && isValidPointsTransaction(incoming())
-        && isAdmin()
-        && incoming().createdAt == request.time;
+        && incoming().createdAt == request.time
+        && (
+          isAdmin()
+          || (
+            isOwner(incoming().userId)
+            && incoming().createdBy == request.auth.uid
+            && (
+              (incoming().type == 'redemption_reserve' && incoming().status == 'reserved' && incoming().pointsDelta < 0)
+              || (incoming().type == 'redemption_release' && incoming().status == 'available' && incoming().pointsDelta > 0)
+            )
+          )
+        );
       allow update, delete: if false;
     }
 
@@ -459,8 +924,8 @@ service cloud.firestore {
 
     // 6. Orders (Admin/Server-Validated Purchases Only)
     match /orders/{orderId} {
-      allow get: if isValidId(orderId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
-      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow get: if isValidId(orderId) && (isAnyActiveAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAnyActiveAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
       allow create: if isValidId(orderId)
         && isValidOrderRecord(incoming())
         && isAdmin()
@@ -478,13 +943,22 @@ service cloud.firestore {
 
     // 7. Referrals (Dulzara Besties)
     match /referrals/{referralId} {
-      allow get: if isValidId(referralId) && (isAdmin() || (isSignedIn() && (existing().referrerUserId == request.auth.uid || existing().referredUserId == request.auth.uid)));
-      allow list: if isAdmin() || (isSignedIn() && (resource.data.referrerUserId == request.auth.uid || resource.data.referredUserId == request.auth.uid));
+      allow get: if isValidId(referralId) && (isAnyActiveAdmin() || (isSignedIn() && (existing().referrerUserId == request.auth.uid || existing().referredUserId == request.auth.uid)));
+      allow list: if isAnyActiveAdmin() || (isSignedIn() && (resource.data.referrerUserId == request.auth.uid || resource.data.referredUserId == request.auth.uid));
       allow create: if isValidId(referralId)
         && isValidReferralRecord(incoming())
-        && isAdmin()
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isSignedIn()
+            && incoming().referredUserId == request.auth.uid
+            && incoming().referrerUserId != request.auth.uid
+            && incoming().status == 'pending_first_order'
+            && incoming().rewardPoints == 0
+          )
+        );
       allow update: if isValidId(referralId)
         && isValidReferralRecord(incoming())
         && isAdmin()
@@ -495,9 +969,9 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // 8. Referral Codes
+    // 8. Referral Codes (Zero-PII lookup by exact code for signed-in registration)
     match /referralCodes/{codeId} {
-      allow get: if isValidId(codeId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow get: if isValidId(codeId) && isSignedIn();
       allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
       allow create: if isValidId(codeId)
         && isValidReferralCode(incoming(), codeId)
@@ -511,21 +985,41 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // 9. Redemptions
+    // 9. Redemptions (Member can reserve or release own unused code; ONLY Admin can confirm)
     match /redemptions/{redemptionId} {
-      allow get: if isValidId(redemptionId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
-      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow get: if isValidId(redemptionId) && (isAnyActiveAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAnyActiveAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
       allow create: if isValidId(redemptionId)
         && isValidRedemptionRecord(incoming())
-        && isAdmin()
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isOwner(incoming().userId)
+            && redemptionId == incoming().code
+            && incoming().code.matches('^CANJE-[A-Z0-9]{6,12}$')
+            && incoming().status == 'reserved'
+            && incoming().expiresAt > request.time
+          )
+        );
       allow update: if isValidId(redemptionId)
         && isValidRedemptionRecord(incoming())
-        && isAdmin()
         && incoming().userId == existing().userId
+        && incoming().code == existing().code
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isOwner(existing().userId)
+            && existing().status == 'reserved'
+            && incoming().status == 'released'
+            && incoming().pointsReserved == existing().pointsReserved
+            && incoming().copValue == existing().copValue
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
       allow delete: if false;
     }
 
@@ -563,8 +1057,16 @@ service cloud.firestore {
       allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
       allow create: if isValidId(notificationId)
         && isValidNotification(incoming())
-        && isAdmin()
-        && incoming().createdAt == request.time;
+        && incoming().createdAt == request.time
+        && (
+          isAdmin()
+          || (
+            isSignedIn()
+            && incoming().type in ['bestie_request', 'bestie_connected']
+            && incoming().read == false
+            && incoming().userId != request.auth.uid
+          )
+        );
       allow update: if isSignedIn()
         && isValidId(notificationId)
         && isValidNotification(incoming())
@@ -591,21 +1093,21 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // 14. Program Settings (Only public_program readable publicly)
+    // 14. Program Settings (Only public_program readable publicly; writes strictly Full Admin / Owner)
     match /settings/{settingId} {
-      allow get: if isValidId(settingId) && (settingId == 'public_program' || isAdmin());
-      allow list: if isAdmin();
+      allow get: if isValidId(settingId) && (settingId == 'public_program' || isAnyActiveAdmin());
+      allow list: if isAnyActiveAdmin();
       allow create, update: if isValidId(settingId)
         && isValidProgramSettings(incoming())
-        && isAdmin()
+        && isFullAdmin()
         && incoming().updatedAt == request.time;
       allow delete: if false;
     }
 
     // 15. Consent Records (Append-Only Legal Trail)
     match /consentRecords/{consentId} {
-      allow get: if isValidId(consentId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
-      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow get: if isValidId(consentId) && (isAnyActiveAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAnyActiveAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
       allow create: if isSignedIn()
         && isValidId(consentId)
         && isValidConsentRecord(incoming())
@@ -616,8 +1118,8 @@ service cloud.firestore {
 
     // 16. Audit Logs (Immutable Admin Trail)
     match /auditLogs/{logId} {
-      allow get: if isValidId(logId) && isAdmin();
-      allow list: if isAdmin();
+      allow get: if isValidId(logId) && isAnyActiveAdmin();
+      allow list: if isAnyActiveAdmin();
       allow create: if isValidId(logId)
         && isValidAuditLog(incoming())
         && isAdmin()
@@ -628,13 +1130,267 @@ service cloud.firestore {
 
     // 17. Analytics Daily (Admin Only)
     match /analyticsDaily/{dateKey} {
-      allow get: if isValidId(dateKey) && isAdmin();
-      allow list: if isAdmin();
+      allow get: if isValidId(dateKey) && isAnyActiveAdmin();
+      allow list: if isAnyActiveAdmin();
       allow create, update: if isValidId(dateKey)
         && isValidAnalyticsDaily(incoming(), dateKey)
         && isAdmin()
         && incoming().updatedAt == request.time;
       allow delete: if false;
+    }
+
+    // 18. Bestie Directory (Zero-PII Exact-Code Lookup for Reciprocal Linking)
+    match /bestieDirectory/{codeId} {
+      allow get: if isValidId(codeId) && isSignedIn();
+      allow list: if isAnyActiveAdmin();
+      allow create: if isSignedIn()
+        && isValidId(codeId)
+        && isValidBestieDirectoryEntry(incoming(), codeId)
+        && incoming().updatedAt == request.time
+        && (isAdmin() || incoming().userId == request.auth.uid);
+      allow update: if isSignedIn()
+        && isValidId(codeId)
+        && isValidBestieDirectoryEntry(incoming(), codeId)
+        && incoming().userId == existing().userId
+        && incoming().updatedAt == request.time
+        && (isAdmin() || existing().userId == request.auth.uid);
+      allow delete: if false;
+    }
+
+    // 19. Bestie Profiles (Zero-PII Multi-Besties Status & Monthly Cap — Points Strictly Admin-Managed)
+    match /bestieProfiles/{userId} {
+      allow get: if isValidId(userId) && isSignedIn();
+      allow list: if isAnyActiveAdmin();
+      allow create: if isSignedIn()
+        && isValidId(userId)
+        && isValidBestieProfile(incoming(), userId)
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isOwner(userId)
+            && incoming().activeConnectionId == ''
+            && incoming().activeBestieUserId == ''
+            && incoming().activeBestieName == ''
+            && incoming().activeBestieInitials == ''
+            && (!('activeConnectionsCount' in incoming()) || incoming().activeConnectionsCount == 0)
+            && incoming().lifetimeBestiePointsEarned == 0
+            && incoming().currentMonthBestiePointsEarned == 0
+            && incoming().unlinksCount == 0
+          )
+        );
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && isValidBestieProfile(incoming(), userId)
+        && incoming().userId == existing().userId
+        && incoming().personalCode == existing().personalCode
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            incoming().lifetimeBestiePointsEarned == existing().lifetimeBestiePointsEarned
+            && incoming().currentMonthBestiePointsEarned == existing().currentMonthBestiePointsEarned
+            && incoming().currentMonthKey == existing().currentMonthKey
+            && (
+              (
+                isOwner(userId)
+                && incoming().diff(existing()).affectedKeys().hasOnly(['publicName', 'initials', 'photoUrl', 'updatedAt'])
+              )
+              ||
+              (
+                // Multi-Besties link acceptance: allows linking multiple Besties while verifying real active connection doc
+                (!('cooldownUntil' in existing()) || existing().cooldownUntil <= request.time)
+                && incoming().activeConnectionId != ''
+                && incoming().activeBestieUserId != ''
+                && incoming().activeBestieUserId != userId
+                && incoming().connectedAt == request.time
+                && incoming().unlinksCount == existing().unlinksCount
+                && (isOwner(userId) || incoming().activeBestieUserId == request.auth.uid)
+                && existsAfter(/databases/$(database)/documents/bestieConnections/$(incoming().activeConnectionId))
+                && getAfter(/databases/$(database)/documents/bestieConnections/$(incoming().activeConnectionId)).data.status == 'active'
+                && userId in getAfter(/databases/$(database)/documents/bestieConnections/$(incoming().activeConnectionId)).data.memberIds
+                && request.auth.uid in getAfter(/databases/$(database)/documents/bestieConnections/$(incoming().activeConnectionId)).data.memberIds
+              )
+              ||
+              (
+                // Multi-Besties individual unlink: member or partner updates counter & unlink timestamp without touching points
+                (isOwner(userId) || request.auth.uid != userId)
+                && incoming().lastUnlinkedAt == request.time
+                && incoming().unlinksCount == existing().unlinksCount + 1
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'activeConnectionId', 'activeBestieUserId', 'activeBestieName', 'activeBestieInitials',
+                  'activeBestiePhotoUrl', 'activeConnectionsCount', 'lastUnlinkedAt', 'cooldownUntil',
+                  'unlinksCount', 'updatedAt'
+                ])
+              )
+            )
+          )
+        );
+      allow delete: if false;
+    }
+
+    // 20. Bestie Requests (Mutual Acceptance Invitations)
+    match /bestieRequests/{requestId} {
+      allow get: if isValidId(requestId)
+        && (isAnyActiveAdmin() || (isSignedIn() && (existing().fromUserId == request.auth.uid || existing().toUserId == request.auth.uid)));
+      allow list: if isAnyActiveAdmin()
+        || (isSignedIn() && (resource.data.fromUserId == request.auth.uid || resource.data.toUserId == request.auth.uid));
+      allow create: if isSignedIn()
+        && isValidId(requestId)
+        && isValidBestieRequest(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            incoming().fromUserId == request.auth.uid
+            && incoming().status == 'pending'
+          )
+        );
+      allow update: if isSignedIn()
+        && isValidId(requestId)
+        && isValidBestieRequest(incoming())
+        && incoming().fromUserId == existing().fromUserId
+        && incoming().toUserId == existing().toUserId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            existing().status == 'pending'
+            && existing().fromUserId == request.auth.uid
+            && incoming().status == 'cancelled'
+          )
+          || (
+            existing().status == 'pending'
+            && existing().toUserId == request.auth.uid
+            && incoming().status in ['accepted', 'rejected']
+          )
+          || (
+            existing().status in ['accepted', 'rejected', 'cancelled']
+            && existing().fromUserId == request.auth.uid
+            && incoming().status == 'pending'
+          )
+        );
+      allow delete: if false;
+    }
+
+    // 21. Bestie Connections (Reciprocal Active & Historical Links — Multi-Besties)
+    match /bestieConnections/{connectionId} {
+      allow get: if isValidId(connectionId)
+        && (isAnyActiveAdmin() || (isSignedIn() && request.auth.uid in existing().memberIds));
+      allow list: if isAnyActiveAdmin()
+        || (isSignedIn() && request.auth.uid in resource.data.memberIds);
+      allow create: if isSignedIn()
+        && isValidId(connectionId)
+        && isValidBestieConnection(incoming())
+        && incoming().connectedAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            request.auth.uid in incoming().memberIds
+            && incoming().status == 'active'
+            && incoming().totalPointsEarnedByA == 0
+            && incoming().totalPointsEarnedByB == 0
+            && incoming().totalOrdersLinked == 0
+          )
+        );
+      allow update: if isSignedIn()
+        && isValidId(connectionId)
+        && isValidBestieConnection(incoming())
+        && incoming().memberIds == existing().memberIds
+        && incoming().memberAId == existing().memberAId
+        && incoming().memberBId == existing().memberBId
+        && incoming().connectedAt == existing().connectedAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            request.auth.uid in existing().memberIds
+            && existing().status == 'active'
+            && incoming().status == 'unlinked'
+            && incoming().unlinkedAt == request.time
+            && incoming().unlinkedByUserId == request.auth.uid
+            && incoming().totalPointsEarnedByA == existing().totalPointsEarnedByA
+            && incoming().totalPointsEarnedByB == existing().totalPointsEarnedByB
+            && incoming().totalOrdersLinked == existing().totalOrdersLinked
+          )
+        );
+      allow delete: if false;
+    }
+
+    // 22. Member Internal Admin Notes (Zero Client Visibility, Immutable Audit)
+    match /memberNotes/{noteId} {
+      allow get, list: if isAnyActiveAdmin();
+      allow create: if isValidId(noteId)
+        && isAdmin()
+        && isValidMemberNote(incoming())
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // 23. Admin Operational Task Resolutions
+    match /adminTaskResolutions/{taskId} {
+      allow get, list: if isAnyActiveAdmin();
+      allow create, update: if isValidId(taskId)
+        && isAdmin()
+        && isValidTaskResolution(incoming())
+        && incoming().resolvedByUid == request.auth.uid
+        && incoming().resolvedAt == request.time;
+      allow delete: if false;
+    }
+
+    // 24. Immutable Security Event Log (Strictly Append-Only)
+    match /securityEvents/{eventId} {
+      allow get, list: if isAnyActiveAdmin();
+      allow create: if isValidId(eventId)
+        && isAdmin()
+        && isValidSecurityEvent(incoming())
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // 25. Immutable Settings Version History (Audit & Safe Restore Trail)
+    match /settingsHistory/{historyId} {
+      allow get, list: if isAnyActiveAdmin();
+      allow create: if isValidId(historyId)
+        && isFullAdmin()
+        && isValidSettingsHistory(incoming())
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // 26. Communication Templates (Admin Managed)
+    match /communicationTemplates/{templateId} {
+      allow get, list: if isAnyActiveAdmin();
+      allow create: if isValidId(templateId)
+        && isFullAdmin()
+        && isValidCommunicationTemplate(incoming())
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(templateId)
+        && isFullAdmin()
+        && isValidCommunicationTemplate(incoming())
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(templateId) && isFullAdmin();
+    }
+
+    // 27. Communication Logs (Immutable Audit of Real Dispatches)
+    match /communicationLogs/{logId} {
+      allow get, list: if isAnyActiveAdmin();
+      allow create: if isValidId(logId)
+        && isFullAdmin()
+        && isValidCommunicationLog(incoming())
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
     }
   }
 }

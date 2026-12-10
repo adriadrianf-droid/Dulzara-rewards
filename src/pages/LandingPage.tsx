@@ -6,10 +6,14 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Clock,
   Gem,
   Gift,
   HeartHandshake,
+  Mail,
   MessageCircle,
+  Shield,
+  ShieldCheck,
   ShoppingBag,
   Sparkles,
 } from 'lucide-react';
@@ -17,51 +21,47 @@ import { BottomSheet } from '../components/BottomSheet';
 import { BrandMark, OFFICIAL_DULZARA_LOGO } from '../components/BrandMark';
 import { useAuth } from '../context/AuthContext';
 import {
-  buildWhatsappContactUrl,
+  buildBusinessWhatsappUrl,
+  getActiveSocialChannels,
+  isSafeHttpOrAssetUrl,
+} from '../utils/businessProfile';
+import {
   calculateEarnedPoints,
   calculatePointsCopValue,
-  DEFAULT_TIERS,
   formatCop,
+  formatPointsWord,
+  getEffectiveTiers,
 } from '../utils/loyaltyRules';
+import {
+  buildDynamicBestieExample,
+  buildDynamicFaqItems,
+  buildDynamicTierDisplayBenefits,
+  getBestiesRateSummary,
+  getEarnRateSummary,
+} from '../utils/dynamicProgramCopy';
 
 const SAMPLE_PURCHASES = [30000, 50000, 80000, 100000];
-
-const FAQ_ITEMS = [
-  {
-    q: '¿Unirme tiene algún costo?',
-    a: 'No. Dulzara Rewards es completamente gratuito y no exige compras mínimas ni permanencia.',
-  },
-  {
-    q: '¿Necesito cuenta para comprar en la tienda?',
-    a: 'No es obligatorio. Puedes comprar libremente en dulzara.vercel.app o por WhatsApp; el club es opcional para acumular beneficios.',
-  },
-  {
-    q: '¿Cómo se acumulan los DulziPoints?',
-    a: 'Recibes 1 DulziPoint por cada $1.000 COP pagados en productos elegibles (sin domicilios ni descuentos). Quedan disponibles al confirmarse pago y entrega.',
-  },
-  {
-    q: '¿Cuándo y cómo puedo usar mis puntos?',
-    a: 'Desde 50 DulziPoints en compras elegibles a partir de $30.000 COP, con hasta 10% de descuento. Tienen 180 días de vigencia.',
-  },
-  {
-    q: '¿Cómo funciona Dulzara Besties?',
-    a: 'Tras tu primera compra validada recibes tu código personal. Cuando una amiga nueva realiza su primera compra desde $40.000 COP con tu código, ella recibe $2.000 COP de descuento y tú recibes 100 DulziPoints ($3.000 COP).',
-  },
-];
 
 type InfoSheetMode = null | 'how' | 'besties' | 'levels' | 'faq';
 
 export function LandingPage() {
-  const { user, profile, settings } = useAuth();
+  const { user, profile, isAdmin, settings } = useAuth();
   const [selectedPurchase, setSelectedPurchase] = useState<number>(50000);
   const [purchaseCount, setPurchaseCount] = useState<number>(1);
   const [activeSheet, setActiveSheet] = useState<InfoSheetMode>(null);
   const [openFaq, setOpenFaq] = useState<number | null>(0);
   const [openStep, setOpenStep] = useState<string | null>(null);
 
+  const earnOptions = {
+    pointsPerUnit: settings.pointsPerEarnUnit,
+    roundingMode: settings.pointsRoundingMode,
+    multiplier: settings.pointsGlobalMultiplier,
+    minOrderCop: settings.minEarnOrderCop,
+  };
   const singlePurchasePoints = calculateEarnedPoints(
     selectedPurchase,
-    settings.copPerPoint
+    settings.copPerPoint,
+    earnOptions
   );
   const totalSimulatedPoints = singlePurchasePoints * purchaseCount;
   const totalSimulatedCop = calculatePointsCopValue(
@@ -76,17 +76,35 @@ export function LandingPage() {
   const pointsMissing = Math.max(0, minRedeem - totalSimulatedPoints);
   const rewardUnlocked = totalSimulatedPoints >= minRedeem;
 
+  const earnSummary = getEarnRateSummary(settings);
+  const bestiesSummary = getBestiesRateSummary(settings);
+  const bestieExample = buildDynamicBestieExample(settings, 80000);
+  const effectiveTiers = getEffectiveTiers(settings);
+  const faqItems = buildDynamicFaqItems(settings);
+  const tierNamesShort = effectiveTiers
+    .map((t) => t.name.replace(/^Dulzara\s+/i, ''))
+    .join(' · ');
+  const evalMonths = settings.tierEvaluationMonths ?? 12;
+
   const referralRewardCop = calculatePointsCopValue(
     settings.referralReferrerPoints,
     settings.copValuePerPoint
   );
-  const whatsappUrl = buildWhatsappContactUrl(
-    settings.whatsappNumber,
-    'Hola Dulzara, quiero conocer más sobre Dulzara Rewards.'
-  );
+  const whatsappUrl = buildBusinessWhatsappUrl(settings, 'inquiry');
+  const showWhatsappCta = settings.whatsappEnabled !== false && Boolean(whatsappUrl);
+  const storeName = settings.storeName || 'Dulzara Store';
+  const showStoreCta =
+    settings.storeLinkEnabled !== false && Boolean(settings.storeUrl?.trim());
+  const activeSocials = getActiveSocialChannels(settings);
+  const showSupportEmail =
+    settings.supportEmailEnabled !== false && Boolean(settings.supportEmail?.trim());
+  const resolvedCardLogo =
+    settings.logoUrl && isSafeHttpOrAssetUrl(settings.logoUrl)
+      ? settings.logoUrl
+      : OFFICIAL_DULZARA_LOGO;
 
   const firstName = profile?.displayName?.split(' ')[0];
-  const exampleOrderPoints = calculateEarnedPoints(50000, settings.copPerPoint);
+  const exampleOrderPoints = calculateEarnedPoints(50000, settings.copPerPoint, earnOptions);
   const exampleFirstOrderTotal = exampleOrderPoints + settings.welcomeBonusPoints;
   const exampleFirstOrderCop = calculatePointsCopValue(
     exampleFirstOrderTotal,
@@ -106,16 +124,22 @@ export function LandingPage() {
     {
       number: '2',
       title: 'Suma DulziPoints',
-      description: `Al entregarse tu compra sumas puntos y +${settings.welcomeBonusPoints} puntos de bienvenida.`,
-      example: `Ejemplo: si tu primer pedido es de $50.000, sumas ${exampleOrderPoints} puntos + ${settings.welcomeBonusPoints} puntos de bienvenida = ${exampleFirstOrderTotal} puntos (${formatCop(exampleFirstOrderCop, true)}).`,
+      description:
+        settings.welcomeBonusPoints > 0
+          ? `Ganas ${earnSummary.label} y +${settings.welcomeBonusPoints} ${formatPointsWord(settings.welcomeBonusPoints)} de bienvenida.`
+          : `Al entregarse tu compra ganas ${earnSummary.label} en productos elegibles.`,
+      example:
+        settings.welcomeBonusPoints > 0
+          ? `Ejemplo: si tu primer pedido es de $50.000, sumas ${exampleOrderPoints} ${formatPointsWord(exampleOrderPoints)} + ${settings.welcomeBonusPoints} de bienvenida = ${exampleFirstOrderTotal} ${formatPointsWord(exampleFirstOrderTotal)} (${formatCop(exampleFirstOrderCop, true)}).`
+          : `Ejemplo: si tu pedido elegible es de $50.000, sumas ${exampleOrderPoints} ${formatPointsWord(exampleOrderPoints)} (${formatCop(exampleFirstOrderCop, true)}).`,
       icon: Sparkles,
       iconBg: 'bg-[#FFF3EA] text-[#C05D39]',
     },
     {
       number: '3',
       title: 'Ahorra al volver',
-      description: `Desde ${minRedeem} puntos los canjeas como descuento directo en tu pedido.`,
-      example: `Ejemplo: cuando tengas ${minRedeem} puntos o más, nos avisas en tu siguiente compra y descontamos su valor directo del total.`,
+      description: `Desde ${minRedeem} ${formatPointsWord(minRedeem)} los canjeas como descuento directo en tu pedido.`,
+      example: `Ejemplo: cuando tengas ${minRedeem} ${formatPointsWord(minRedeem)} o más, generas tu código en Mi Dulzara y lo aplicamos en tu siguiente pedido por WhatsApp.`,
       icon: Gift,
       iconBg: 'bg-[#FDF8E8] text-[#9E6B18]',
     },
@@ -123,6 +147,11 @@ export function LandingPage() {
 
   return (
     <div className="min-h-screen bg-[#FFFBF8] text-[#3A1B12] flex flex-col">
+      {settings.publicAnnouncementActive && settings.publicAnnouncementText?.trim() && (
+        <div className="bg-[#3A1B12] text-[#FFF8F4] px-4 py-2 text-center text-xs font-medium">
+          <span>{settings.publicAnnouncementText.trim()}</span>
+        </div>
+      )}
       {/* Serene 3-Zone Top Bar */}
       <header className="sticky top-0 z-30 bg-[#FFFBF8]/92 backdrop-blur-md border-b border-[#F1E3DC]">
         <div className="max-w-[1100px] mx-auto px-5 sm:px-8 h-15 sm:h-17 flex items-center justify-between gap-4 sm:gap-8">
@@ -192,6 +221,8 @@ export function LandingPage() {
                     <span className="italic font-medium text-[#C8437B]">{firstName}!</span>{' '}
                     Tus puntos te esperan.
                   </>
+                ) : settings.heroHeadline?.trim() ? (
+                  settings.heroHeadline.trim()
                 ) : (
                   <>
                     Compra, junta puntos{' '}
@@ -201,9 +232,15 @@ export function LandingPage() {
               </h1>
 
               <p className="text-[15px] sm:text-[1.0625rem] text-[#765A51] leading-relaxed max-w-md">
-                Cada pedido en Dulzara suma{' '}
-                <strong className="font-semibold text-[#3A1B12]">DulziPoints</strong> que
-                canjeas como descuento real en tu próxima compra.
+                {settings.heroSubheadline?.trim() ? (
+                  settings.heroSubheadline.trim()
+                ) : (
+                  <>
+                    Cada pedido en Dulzara suma{' '}
+                    <strong className="font-semibold text-[#3A1B12]">DulziPoints</strong> que
+                    canjeas como descuento real en tu próxima compra.
+                  </>
+                )}
               </p>
             </div>
 
@@ -235,9 +272,11 @@ export function LandingPage() {
             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-xs sm:text-[13px] font-medium text-[#765A51] pt-0.5">
               <span>100% gratis</span>
               <span className="text-[#D99BB5]" aria-hidden="true">·</span>
-              <span className="tabular-nums">{formatCop(settings.copPerPoint)} = 1 punto</span>
+              <span className="tabular-nums">{earnSummary.label}</span>
               <span className="text-[#D99BB5]" aria-hidden="true">·</span>
-              <span className="tabular-nums">Canjeas desde {minRedeem} puntos</span>
+              <span className="tabular-nums">
+                Canjeas desde {minRedeem} {formatPointsWord(minRedeem)}
+              </span>
             </div>
           </div>
 
@@ -255,8 +294,8 @@ export function LandingPage() {
                   </p>
                 </div>
                 <img
-                  src={OFFICIAL_DULZARA_LOGO}
-                  alt="Dulzara"
+                  src={resolvedCardLogo}
+                  alt={settings.brandName}
                   referrerPolicy="no-referrer"
                   className="h-11 sm:h-14 w-auto object-contain shrink-0"
                 />
@@ -519,10 +558,12 @@ export function LandingPage() {
                   Dulzara Besties
                 </p>
                 <p className="font-display text-[19px] sm:text-[21px] font-semibold text-[#3A1B12] leading-snug">
-                  Invita y gana +{settings.referralReferrerPoints} puntos
+                  Conecta con tus Besties y suma siempre
                 </p>
                 <p className="text-[13.5px] sm:text-sm text-[#765A51] leading-relaxed tabular-nums">
-                  Tu amiga ahorra {formatCop(settings.referralNewCustomerDiscountCop)} y tú recibes {formatCop(referralRewardCop)}.
+                  {settings.bestiesRecurringEnabled !== false
+                    ? `Vincula ${bestiesSummary.maxConnectionsLabel} y recibe ${bestiesSummary.label} por sus compras, además de +${settings.referralReferrerPoints} ${formatPointsWord(settings.referralReferrerPoints)} por cada amiga nueva.`
+                    : `Tu amiga ahorra ${formatCop(settings.referralNewCustomerDiscountCop)} y tú recibes +${settings.referralReferrerPoints} ${formatPointsWord(settings.referralReferrerPoints)} (${formatCop(referralRewardCop)}).`}
                 </p>
               </div>
             </div>
@@ -547,7 +588,7 @@ export function LandingPage() {
                   Niveles del club
                 </p>
                 <p className="font-display text-[19px] sm:text-[21px] font-semibold text-[#3A1B12] leading-snug">
-                  Sweet · Glow · VIP
+                  {tierNamesShort}
                 </p>
                 <p className="text-[13.5px] sm:text-sm text-[#765A51] leading-relaxed">
                   Cada compra te acerca a detalles y beneficios exclusivos.
@@ -565,46 +606,150 @@ export function LandingPage() {
 
       {/* Calm, Spacious Footer */}
       <footer className="border-t border-[#F1E3DC] bg-[#FFFBF8]">
-        <div className="max-w-[1100px] mx-auto px-5 sm:px-8 py-7 flex flex-wrap items-center justify-between gap-4 text-sm font-medium text-[#765A51]">
-          <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
-            <a
-              href={settings.storeUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 text-[#3A1B12] font-semibold hover:text-[#C8437B] transition-colors py-1 whitespace-nowrap"
-            >
-              Dulzara Store
-              <ArrowUpRight className="w-4 h-4" aria-hidden="true" />
-            </a>
-            <a
-              href={whatsappUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 hover:text-[#1E754B] transition-colors py-1 whitespace-nowrap"
-            >
-              <MessageCircle className="w-4 h-4" aria-hidden="true" />
-              WhatsApp
-            </a>
+        <div className="max-w-[1100px] mx-auto px-5 sm:px-8 py-7 space-y-4 text-sm font-medium text-[#765A51]">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex flex-wrap items-center gap-3">
+              {showStoreCta && (
+                <a
+                  href={settings.storeUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="group dulzara-catalog-cta dulzara-cta-shine inline-flex items-center gap-3 min-h-[50px] pl-2.5 pr-4 py-2 rounded-2xl whitespace-nowrap"
+                >
+                  <span className="relative w-9 h-9 rounded-xl bg-white/20 backdrop-blur-xs flex items-center justify-center shrink-0">
+                    <ShoppingBag
+                      className="dulzara-bag-float w-4.5 h-4.5 text-white"
+                      strokeWidth={2}
+                      aria-hidden="true"
+                    />
+                    <Sparkles
+                      className="dulzara-sparkle-twinkle w-3 h-3 text-[#FFE4EE] absolute -top-1 -right-1"
+                      strokeWidth={2.2}
+                      aria-hidden="true"
+                    />
+                  </span>
+                  <span className="flex flex-col text-left leading-tight">
+                    <span className="text-[13.5px] font-bold tracking-[-0.01em] text-white">
+                      {storeName === 'Dulzara Store' ? 'Catálogo Dulzara' : storeName}
+                    </span>
+                    <span className="text-[11px] font-medium text-[#FFE6F0]">
+                      Explorar productos
+                    </span>
+                  </span>
+                  <span className="w-6 h-6 rounded-full bg-white/18 flex items-center justify-center ml-0.5 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:bg-white/28">
+                    <ArrowUpRight className="w-3.5 h-3.5 text-white" strokeWidth={2.3} aria-hidden="true" />
+                  </span>
+                </a>
+              )}
+
+              {showWhatsappCta && (
+                <a
+                  href={whatsappUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="group dulzara-whatsapp-cta dulzara-cta-shine inline-flex items-center gap-2.5 min-h-[50px] pl-2.5 pr-4 py-2 rounded-2xl whitespace-nowrap"
+                >
+                  <span className="relative w-9 h-9 rounded-xl bg-[#1E8E52] text-white flex items-center justify-center shrink-0 shadow-[0_4px_12px_rgba(30,142,82,0.3)]">
+                    <span
+                      className="dulzara-wa-ring absolute inset-0 rounded-xl border-2 border-[#27AE60] pointer-events-none"
+                      aria-hidden="true"
+                    />
+                    <MessageCircle
+                      className="w-4.5 h-4.5 transition-transform duration-200 group-hover:rotate-12 group-hover:scale-110"
+                      strokeWidth={2}
+                      aria-hidden="true"
+                    />
+                  </span>
+                  <span className="flex flex-col text-left leading-tight">
+                    <span className="text-[13.5px] font-bold tracking-[-0.01em] text-[#145334]">
+                      WhatsApp
+                    </span>
+                    <span className="text-[11px] font-medium text-[#2A7850]">
+                      Hacer pedido o duda
+                    </span>
+                  </span>
+                  <ArrowUpRight
+                    className="w-3.5 h-3.5 text-[#1E8E52] ml-0.5 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5"
+                    strokeWidth={2.2}
+                    aria-hidden="true"
+                  />
+                </a>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+              <button
+                type="button"
+                onClick={() => setActiveSheet('faq')}
+                className="hover:text-[#3A1B12] transition-colors py-1 cursor-pointer"
+              >
+                Preguntas
+              </button>
+              <Link to="/terminos" className="hover:text-[#3A1B12] transition-colors py-1">
+                Términos
+              </Link>
+              <Link to="/privacidad" className="hover:text-[#3A1B12] transition-colors py-1">
+                Privacidad
+              </Link>
+              <Link
+                to="/admin"
+                aria-label={
+                  isAdmin ? 'Panel administrativo (sesión activa)' : 'Acceso administrativo'
+                }
+                title={isAdmin ? 'Sesión de administrador activa' : 'Acceso administrativo'}
+                className={`inline-flex items-center justify-center w-9 h-9 rounded-full border transition-all duration-200 hover:scale-105 active:scale-95 ${
+                  isAdmin
+                    ? 'bg-[#EAF7F0] border-[#A9DFBF] text-[#1E754B] shadow-[0_2px_10px_rgba(30,117,75,0.16)] hover:bg-[#DCF3E6]'
+                    : 'bg-[#F5F2F0] border-[#E7E2DF] text-[#9A9490] hover:bg-[#ECE8E5] hover:text-[#6F6864]'
+                }`}
+              >
+                {isAdmin ? (
+                  <ShieldCheck className="w-4 h-4" strokeWidth={2.1} aria-hidden="true" />
+                ) : (
+                  <Shield className="w-4 h-4" strokeWidth={1.9} aria-hidden="true" />
+                )}
+              </Link>
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-            <button
-              type="button"
-              onClick={() => setActiveSheet('faq')}
-              className="hover:text-[#3A1B12] transition-colors py-1 cursor-pointer"
-            >
-              Preguntas
-            </button>
-            <Link to="/terminos" className="hover:text-[#3A1B12] transition-colors py-1">
-              Términos
-            </Link>
-            <Link to="/privacidad" className="hover:text-[#3A1B12] transition-colors py-1">
-              Privacidad
-            </Link>
-            <Link to="/admin" className="hover:text-[#3A1B12] transition-colors py-1">
-              Admin
-            </Link>
-          </div>
+          {(activeSocials.length > 0 || showSupportEmail || settings.businessHours) && (
+            <div className="pt-3.5 border-t border-[#F4E9E3] flex flex-wrap items-center justify-between gap-3 text-xs text-[#8C7066]">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+                {settings.businessHours && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <Clock className="w-3.5 h-3.5 text-[#C8437B]" aria-hidden="true" />
+                    <span>{settings.businessHours}</span>
+                  </span>
+                )}
+                {showSupportEmail && (
+                  <a
+                    href={`mailto:${settings.supportEmail}`}
+                    className="inline-flex items-center gap-1.5 hover:text-[#3A1B12] transition-colors"
+                  >
+                    <Mail className="w-3.5 h-3.5 text-[#C8437B]" aria-hidden="true" />
+                    <span>{settings.supportEmail}</span>
+                  </a>
+                )}
+              </div>
+
+              {activeSocials.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2">
+                  {activeSocials.map((social) => (
+                    <a
+                      key={social.id}
+                      href={social.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white border border-[#EFE2DB] text-[#5C3A2E] font-semibold hover:border-[#C8437B] hover:text-[#C8437B] transition-colors"
+                    >
+                      <span>{social.label}</span>
+                      <ArrowUpRight className="w-3 h-3" aria-hidden="true" />
+                    </a>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </footer>
 
@@ -612,14 +757,14 @@ export function LandingPage() {
       <BottomSheet
         open={activeSheet === 'how'}
         onClose={() => setActiveSheet(null)}
-        title="Cómo funciona Dulzara Rewards"
+        title={`Cómo funciona ${settings.brandName}`}
         subtitle="Simple, claro y pensado para tus compras reales"
       >
         <div className="space-y-3">
           <div className="bg-[#FCE8F1]/65 border border-[#F5CEE0] rounded-2xl p-4 space-y-1">
             <p className="text-sm font-semibold text-[#3A1B12]">01 · Compra con tu ID</p>
             <p className="text-sm text-[#765A51] leading-relaxed">
-              Al comprar en Dulzara Store o WhatsApp comparte tu código personal de miembro.
+              Al comprar en {storeName} o WhatsApp comparte tu código personal de miembro.
             </p>
           </div>
           <div className="dulzara-peach-card rounded-2xl p-4 space-y-1">
@@ -627,7 +772,10 @@ export function LandingPage() {
               02 · Acumula DulziPoints
             </p>
             <p className="text-sm text-[#765A51] leading-relaxed tabular-nums">
-              Recibes 1 punto por cada {formatCop(settings.copPerPoint)} elegibles, más +{settings.welcomeBonusPoints} puntos de bienvenida en tu primera compra.
+              Recibes {earnSummary.label} (equivalente a {formatCop(settings.copValuePerPoint, true)} por punto)
+              {settings.welcomeBonusPoints > 0
+                ? `, más +${settings.welcomeBonusPoints} ${formatPointsWord(settings.welcomeBonusPoints)} de bienvenida en tu primera compra.`
+                : '.'}
             </p>
           </div>
           <div className="dulzara-honey-card rounded-2xl p-4 space-y-1">
@@ -635,7 +783,7 @@ export function LandingPage() {
               03 · Úsalos como descuento
             </p>
             <p className="text-sm text-[#765A51] leading-relaxed tabular-nums">
-              Desde {settings.minRedeemPoints} puntos en compras desde {formatCop(settings.minRedeemOrderCop)} (hasta {settings.maxRedeemDiscountPercent}% de ahorro). Vigencia de {settings.pointsExpirationDays} días.
+              Desde {settings.minRedeemPoints} {formatPointsWord(settings.minRedeemPoints)} en compras desde {formatCop(settings.minRedeemOrderCop)} (hasta {settings.maxRedeemDiscountPercent}% de ahorro). Vigencia de {settings.pointsExpirationDays} días.
             </p>
           </div>
         </div>
@@ -662,13 +810,30 @@ export function LandingPage() {
         open={activeSheet === 'besties'}
         onClose={() => setActiveSheet(null)}
         title="Dulzara Besties"
-        subtitle="Invita a tus amigas y reciban un detalle especial"
+        subtitle="Dos formas reales de ganar junto a tus amigas"
       >
+        {settings.bestiesRecurringEnabled !== false && (
+          <div className="dulzara-points-card rounded-2xl p-4 space-y-2">
+            <p className="text-xs font-semibold uppercase tracking-[0.1em] text-[#A43868]">
+              Conecta con tus Besties · {bestiesSummary.maxConnectionsLabel}
+            </p>
+            <p className="font-display text-xl font-semibold text-[#3A1B12] tabular-nums">
+              {bestiesSummary.label}
+            </p>
+            <p className="text-xs text-[#5C3A2E] leading-relaxed tabular-nums">
+              {bestieExample.summaryLine}
+            </p>
+            <p className="text-xs text-[#765A51] leading-relaxed">
+              {bestiesSummary.proportionalCapLabel}
+            </p>
+          </div>
+        )}
+
         <div className="grid grid-cols-2 gap-3.5">
-          <div className="dulzara-points-card rounded-2xl p-4">
-            <p className="text-xs font-semibold text-[#A43868]">Para ti</p>
+          <div className="bg-[#FCE8F1]/65 border border-[#F5CEE0] rounded-2xl p-4">
+            <p className="text-xs font-semibold text-[#A43868]">Invita a una amiga</p>
             <p className="font-display text-2xl font-semibold text-[#3A1B12] tabular-nums mt-1">
-              +{settings.referralReferrerPoints} puntos
+              +{settings.referralReferrerPoints} {formatPointsWord(settings.referralReferrerPoints)}
             </p>
             <p className="text-xs font-medium text-[#765A51] tabular-nums mt-0.5">
               {formatCop(referralRewardCop, true)}
@@ -676,26 +841,26 @@ export function LandingPage() {
           </div>
 
           <div className="dulzara-peach-card rounded-2xl p-4">
-            <p className="text-xs font-semibold text-[#C05D39]">Para tu amiga</p>
+            <p className="text-xs font-semibold text-[#C05D39]">Para tu amiga nueva</p>
             <p className="font-display text-2xl font-semibold text-[#3A1B12] tabular-nums mt-1">
               {formatCop(settings.referralNewCustomerDiscountCop)}
             </p>
             <p className="text-xs font-medium text-[#765A51] tabular-nums mt-0.5">
-              En compra desde {formatCop(settings.referralMinOrderCop)}
+              En primera compra desde {formatCop(settings.referralMinOrderCop)}
             </p>
           </div>
         </div>
 
         <p className="text-sm text-[#765A51] leading-relaxed">
-          Tras tu primera compra validada recibes tu código personal. Si llegaste con un código{' '}
-          <strong className="font-semibold text-[#3A1B12]">BESTIE-XXXXX</strong>, guárdalo al crear tu cuenta.
+          Puedes agregar el código de tus amigas en cualquier momento dentro de{' '}
+          <strong className="font-semibold text-[#3A1B12]">Mi Dulzara</strong> sin volver a registrarte. Las recompensas aplican siempre a compras futuras validadas.
         </p>
 
         <Link
           to={user ? '/mi-dulzara' : '/registro'}
           className="dulzara-btn-cocoa dulzara-cta-shine w-full min-h-[48px] px-5 py-2.5 rounded-full text-sm font-semibold inline-flex items-center justify-center"
         >
-          {user ? 'Ver mi código en Mi Dulzara' : 'Unirme y obtener mi código'}
+          {user ? 'Abrir Dulzara Besties' : 'Unirme y conectar con mis Besties'}
         </Link>
       </BottomSheet>
 
@@ -706,18 +871,19 @@ export function LandingPage() {
         title="Niveles del club"
         subtitle={
           settings.tiersEnabled
-            ? 'Evoluciona con tus compras de los últimos 12 meses'
-            : 'Todas iniciamos en Dulzara Sweet durante la etapa inicial'
+            ? `Evoluciona con tus compras elegibles de los últimos ${evalMonths} ${evalMonths === 1 ? 'mes' : 'meses'}`
+            : `Todas iniciamos en ${effectiveTiers[0]?.name || 'Dulzara Sweet'} durante la etapa inicial`
         }
       >
         <div className="space-y-3">
-          {DEFAULT_TIERS.map((tier, idx) => {
+          {effectiveTiers.map((tier, idx) => {
             const cardTone =
               idx === 0
                 ? 'bg-[#FCE8F1]/65 border border-[#F5CEE0]'
                 : idx === 1
                   ? 'dulzara-honey-card'
                   : 'dulzara-lilac-card';
+            const benefits = buildDynamicTierDisplayBenefits(tier, settings);
             return (
               <div key={tier.tierId} className={`${cardTone} rounded-2xl p-4`}>
                 <div className="flex items-baseline justify-between gap-2 mb-2">
@@ -731,7 +897,7 @@ export function LandingPage() {
                   </span>
                 </div>
                 <ul className="space-y-1 text-sm text-[#765A51]">
-                  {tier.benefits.map((b) => (
+                  {benefits.map((b) => (
                     <li key={b} className="leading-relaxed">
                       · {b}
                     </li>
@@ -748,10 +914,10 @@ export function LandingPage() {
         open={activeSheet === 'faq'}
         onClose={() => setActiveSheet(null)}
         title="Preguntas frecuentes"
-        subtitle="Todo claro antes de empezar"
+        subtitle="Reglas actualizadas del club Dulzara"
       >
         <div className="divide-y divide-[#F1E3DC]">
-          {FAQ_ITEMS.map((item, idx) => {
+          {faqItems.map((item, idx) => {
             const isOpen = openFaq === idx;
             return (
               <div key={item.q} className="py-3">

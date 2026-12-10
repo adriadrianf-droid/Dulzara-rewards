@@ -1,4 +1,5 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
+import { initializeAppCheck, ReCaptchaV3Provider } from 'firebase/app-check';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import {
   doc,
@@ -59,8 +60,31 @@ function initFirestoreInstance(): Firestore {
 export const db = initFirestoreInstance();
 
 export const auth = getAuth(app);
+auth.languageCode = 'es';
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+// Optional Firebase App Check preparation (only activates when VITE_FIREBASE_APP_CHECK_SITE_KEY is configured)
+const APP_CHECK_SITE_KEY = (import.meta.env.VITE_FIREBASE_APP_CHECK_SITE_KEY || '').trim();
+let appCheckInitialized = false;
+if (typeof window !== 'undefined' && APP_CHECK_SITE_KEY.length >= 20) {
+  try {
+    initializeAppCheck(app, {
+      provider: new ReCaptchaV3Provider(APP_CHECK_SITE_KEY),
+      isTokenAutoRefreshEnabled: true,
+    });
+    appCheckInitialized = true;
+  } catch {
+    appCheckInitialized = false;
+  }
+}
+
+export const APP_CHECK_RUNTIME_STATUS = {
+  codeReady: true,
+  siteKeyConfigured: APP_CHECK_SITE_KEY.length >= 20,
+  initializedInClient: appCheckInitialized,
+  enforcementMode: appCheckInitialized ? 'monitor_or_enforced_in_console' : 'not_activated',
+} as const;
 
 export enum OperationType {
   CREATE = 'create',
@@ -127,11 +151,13 @@ export function formatFriendlyFirebaseError(error: unknown): string {
   if (isQuotaExceededError(error)) {
     return 'Se alcanzó temporalmente el límite diario de operaciones de la base de datos. Tus datos están seguros; por favor intenta más tarde.';
   }
-  if (msg.includes('auth/email-already-in-use')) {
-    return 'Este correo electrónico ya está registrado en Dulzara Rewards. Intenta iniciar sesión.';
-  }
-  if (msg.includes('auth/invalid-credential') || msg.includes('auth/wrong-password') || msg.includes('auth/user-not-found')) {
-    return 'Correo o contraseña incorrectos. Verifica tus datos o recupera tu contraseña.';
+  if (
+    msg.includes('auth/email-already-in-use') ||
+    msg.includes('auth/invalid-credential') ||
+    msg.includes('auth/wrong-password') ||
+    msg.includes('auth/user-not-found')
+  ) {
+    return 'No fue posible completar el acceso con los datos ingresados. Verifica tu correo y contraseña o recupera tu acceso.';
   }
   if (msg.includes('auth/weak-password')) {
     return 'La contraseña es demasiado débil. Usa al menos 8 caracteres.';

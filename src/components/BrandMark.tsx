@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { isSafeHttpUrl } from '../utils/loyaltyRules';
+import { useEffect, useState } from 'react';
+import { isSafeHttpOrAssetUrl } from '../utils/businessProfile';
 
 export const OFFICIAL_DULZARA_LOGO =
   '/assets/aistudio/Logotipo_Dulzara_con_estrella_rosa_3ca1dead.png';
@@ -20,9 +20,14 @@ export function BrandMark({
   const [customImgError, setCustomImgError] = useState(false);
   const [officialImgError, setOfficialImgError] = useState(false);
 
+  useEffect(() => {
+    setCustomImgError(false);
+  }, [logoUrl]);
+
+  const cleanLogoUrl = (logoUrl || '').trim();
   const hasCustomLogo =
-    Boolean(logoUrl && logoUrl.trim()) &&
-    isSafeHttpUrl(logoUrl || '') &&
+    Boolean(cleanLogoUrl) &&
+    isSafeHttpOrAssetUrl(cleanLogoUrl) &&
     !customImgError;
 
   const resolvedSize = size ?? (compact ? 'sm' : 'md');
@@ -37,7 +42,7 @@ export function BrandMark({
     return (
       <span className="inline-flex items-center whitespace-nowrap shrink-0">
         <img
-          src={logoUrl}
+          src={cleanLogoUrl}
           alt={brandName}
           referrerPolicy="no-referrer"
           onError={() => setCustomImgError(true)}
@@ -61,14 +66,20 @@ export function BrandMark({
     );
   }
 
+  const parts = (brandName || 'Dulzara Rewards').trim().split(/\s+/);
+  const mainWord = parts[0] || 'Dulzara';
+  const restWords = parts.slice(1).join(' ');
+
   return (
     <span className="inline-flex items-baseline gap-1.5 leading-none whitespace-nowrap shrink-0 select-none">
       <span className="font-display font-bold text-2xl tracking-[-0.02em] text-[#3B180A]">
-        Dulzara
+        {mainWord}
       </span>
-      <span className="text-xs font-bold tracking-wide text-[#D44785]">
-        Rewards
-      </span>
+      {restWords && (
+        <span className="text-xs font-bold tracking-wide text-[#D44785]">
+          {restWords}
+        </span>
+      )}
     </span>
   );
 }

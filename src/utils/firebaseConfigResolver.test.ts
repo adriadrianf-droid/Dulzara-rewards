@@ -19,14 +19,14 @@ const BUNDLED_CONFIG: FirebaseWebConfig = {
 
 test('rejects invalid placeholder env values and falls back to bundled config', () => {
   const badEnv = {
-    FIREBASE_PROJECT_ID: 'melanadrian2026',
-    VITE_FIREBASE_API_KEY: 'melanadrian2026',
-    VITE_FIREBASE_APP_ID: 'melanadrian2026',
-    VITE_FIREBASE_AUTH_DOMAIN: 'melanadrian2026',
-    VITE_FIREBASE_DATABASE_ID: 'melanadrian2026',
-    VITE_FIREBASE_MESSAGING_SENDER_ID: 'melanadrian2026',
-    VITE_FIREBASE_PROJECT_ID: 'melanadrian2026',
-    VITE_FIREBASE_STORAGE_BUCKET: 'melanadrian2026',
+    FIREBASE_PROJECT_ID: 'invalid-placeholder-value',
+    VITE_FIREBASE_API_KEY: 'invalid-placeholder-value',
+    VITE_FIREBASE_APP_ID: 'invalid-placeholder-value',
+    VITE_FIREBASE_AUTH_DOMAIN: 'invalid-placeholder-value',
+    VITE_FIREBASE_DATABASE_ID: 'invalid-placeholder-value',
+    VITE_FIREBASE_MESSAGING_SENDER_ID: 'invalid-placeholder-value',
+    VITE_FIREBASE_PROJECT_ID: 'invalid-placeholder-value',
+    VITE_FIREBASE_STORAGE_BUCKET: 'invalid-placeholder-value',
   };
 
   assert.equal(isValidCustomFirebaseEnv(badEnv), false);
