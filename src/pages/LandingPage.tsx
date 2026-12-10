@@ -24,6 +24,7 @@ import {
   buildBusinessWhatsappUrl,
   getActiveSocialChannels,
   isSafeHttpOrAssetUrl,
+  resolvePublicBusinessHours,
 } from '../utils/businessProfile';
 import {
   calculateEarnedPoints,
@@ -96,6 +97,7 @@ export function LandingPage() {
   const showStoreCta =
     settings.storeLinkEnabled !== false && Boolean(settings.storeUrl?.trim());
   const activeSocials = getActiveSocialChannels(settings);
+  const hoursDisplay = resolvePublicBusinessHours(settings);
   const showSupportEmail =
     settings.supportEmailEnabled !== false && Boolean(settings.supportEmail?.trim());
   const resolvedCardLogo =
@@ -712,13 +714,25 @@ export function LandingPage() {
             </div>
           </div>
 
-          {(activeSocials.length > 0 || showSupportEmail || settings.businessHours) && (
+          {(activeSocials.length > 0 ||
+            showSupportEmail ||
+            hoursDisplay.visible ||
+            hoursDisplay.availabilityMessage ||
+            hoursDisplay.platformAlwaysAvailableMessage) && (
             <div className="pt-3.5 border-t border-[#F4E9E3] flex flex-wrap items-center justify-between gap-3 text-xs text-[#8C7066]">
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
-                {settings.businessHours && (
+                {hoursDisplay.visible && hoursDisplay.summaryText && (
                   <span className="inline-flex items-center gap-1.5">
-                    <Clock className="w-3.5 h-3.5 text-[#C8437B]" aria-hidden="true" />
-                    <span>{settings.businessHours}</span>
+                    <Clock className="w-3.5 h-3.5 text-[#C8437B] shrink-0" aria-hidden="true" />
+                    <span>{hoursDisplay.summaryText}</span>
+                  </span>
+                )}
+                {hoursDisplay.availabilityMessage && (
+                  <span className="text-[#7B5D53]">{hoursDisplay.availabilityMessage}</span>
+                )}
+                {hoursDisplay.platformAlwaysAvailableMessage && (
+                  <span className="text-[#7B5D53]">
+                    {hoursDisplay.platformAlwaysAvailableMessage}
                   </span>
                 )}
                 {showSupportEmail && (

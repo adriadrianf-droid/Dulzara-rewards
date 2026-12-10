@@ -4,6 +4,11 @@ import { ArrowLeft } from 'lucide-react';
 import { BrandMark } from '../components/BrandMark';
 import { useAuth } from '../context/AuthContext';
 import { LEGAL_DOC_VERSION } from '../utils/loyaltyRules';
+import {
+  formatInternationalWhatsappDisplay,
+  isPlaceholderWhatsappNumber,
+  resolvePublicBusinessHours,
+} from '../utils/businessProfile';
 import { buildDynamicTermsSections } from '../utils/dynamicProgramCopy';
 
 function LegalLayout({
@@ -95,9 +100,13 @@ export function PrivacyPage() {
   const { settings } = useAuth();
   const legalEntity = settings.legalEntityName || 'Dulzara';
   const cityText = settings.businessCity ? ` (${settings.businessCity})` : '';
-  const hasWhatsapp = settings.whatsappEnabled !== false && Boolean(settings.whatsappNumber);
+  const hasWhatsapp =
+    settings.whatsappEnabled !== false &&
+    Boolean(settings.whatsappNumber) &&
+    !isPlaceholderWhatsappNumber(settings.whatsappNumber);
   const hasSupportEmail = settings.supportEmailEnabled !== false && Boolean(settings.supportEmail);
   const commercialContact = settings.commercialEmail || settings.emailReplyTo || '';
+  const hoursDisplay = resolvePublicBusinessHours(settings);
 
   return (
     <LegalLayout
@@ -141,15 +150,25 @@ export function PrivacyPage() {
         <p>
           Puedes consultar y actualizar tus datos directamente en la sección Perfil, o registrar una solicitud formal de eliminación de cuenta y supresión de datos personales. Las solicitudes quedan auditadas para atención oportuna dentro de los términos legales vigentes en Colombia.
         </p>
-        {(hasSupportEmail || hasWhatsapp || settings.businessHours) && (
+        {(hasSupportEmail ||
+          hasWhatsapp ||
+          hoursDisplay.visible ||
+          Boolean(hoursDisplay.availabilityMessage)) && (
           <ul className="mt-3 space-y-1.5 pl-4 list-disc text-[#5C3A2E]">
             {hasSupportEmail && (
               <li>Correo de atención y habeas data: {settings.supportEmail}</li>
             )}
-            {hasWhatsapp && <li>WhatsApp oficial: {settings.whatsappNumber}</li>}
-            {settings.businessHours && (
-              <li>Horarios de atención: {settings.businessHours}</li>
+            {hasWhatsapp && (
+              <li>WhatsApp oficial: {formatInternationalWhatsappDisplay(settings.whatsappNumber)}</li>
             )}
+            {hoursDisplay.visible && hoursDisplay.summaryText && (
+              <li>
+                {hoursDisplay.is24h
+                  ? `Disponibilidad de atención: ${hoursDisplay.summaryText}`
+                  : `Horarios de atención: ${hoursDisplay.summaryText}`}
+              </li>
+            )}
+            {hoursDisplay.availabilityMessage && <li>{hoursDisplay.availabilityMessage}</li>}
           </ul>
         )}
       </section>

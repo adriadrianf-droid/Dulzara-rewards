@@ -406,6 +406,24 @@ export interface CommunicationLogRecord {
   createdAt?: unknown;
 }
 
+export type BusinessDayKey =
+  | 'lunes'
+  | 'martes'
+  | 'miercoles'
+  | 'jueves'
+  | 'viernes'
+  | 'sabado'
+  | 'domingo';
+
+export interface BusinessDaySchedule {
+  day: BusinessDayKey;
+  enabled: boolean;
+  /** 24-hour HH:MM format, e.g. "09:00" */
+  openTime: string;
+  /** 24-hour HH:MM format, e.g. "18:00" */
+  closeTime: string;
+}
+
 export interface ProgramSettings {
   version: number;
   brandName: string;
@@ -427,7 +445,20 @@ export interface ProgramSettings {
   tiktokEnabled?: boolean;
   facebookUrl?: string;
   facebookEnabled?: boolean;
+  /** Optional legacy or custom short summary override; hidden unless businessHoursEnabled is true */
   businessHours?: string;
+  /** Whether customer support business hours are shown publicly (default: false) */
+  businessHoursEnabled?: boolean;
+  /** Whether WhatsApp/support is available 24 hours a day */
+  businessHours24h?: boolean;
+  /** Custom per-day support schedule (Lunes–Domingo) */
+  businessHoursDaily?: BusinessDaySchedule[];
+  /** Editable label/message shown when 24h support mode is active */
+  businessHours24hMessage?: string;
+  /** Editable availability/response note for support channels */
+  availabilityMessage?: string;
+  /** Editable message confirming Dulzara Rewards online platform is available 24/7 */
+  platformAlwaysAvailableMessage?: string;
   supportInfoText?: string;
   whatsappDefaultInquiryMessage?: string;
   whatsappDefaultMemberHelpMessage?: string;

@@ -2461,7 +2461,7 @@ export function AdminSettingsCenterView({
                     disabled={!canEditSettings}
                     value={draft.emailReplyTo ?? ''}
                     onChange={(e) => updateField('emailReplyTo', e.target.value)}
-                    placeholder="contacto@dulzara.com"
+                    placeholder="correo@tudominio.com"
                     className={FIELD_CLASS}
                   />
                   <ParamMetaHint

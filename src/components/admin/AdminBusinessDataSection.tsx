@@ -16,13 +16,17 @@ import {
   ShoppingBag,
   Sparkles,
 } from 'lucide-react';
-import { ProgramSettings } from '../../types/loyalty';
+import { BusinessDayKey, BusinessDaySchedule, ProgramSettings } from '../../types/loyalty';
 import {
   buildBusinessWhatsappUrl,
+  BUSINESS_DAYS,
+  createDefaultDailySchedule,
+  DEFAULT_24H_SUPPORT_LABEL,
   DEFAULT_OFFICIAL_FAVICON,
   getActiveSocialChannels,
   isSafeHttpOrAssetUrl,
   renderWhatsappMessageTemplate,
+  resolvePublicBusinessHours,
   validateInternationalWhatsapp,
 } from '../../utils/businessProfile';
 import { DEFAULT_PROGRAM_SETTINGS } from '../../utils/loyaltyRules';
@@ -112,6 +116,61 @@ export function AdminBusinessDataSection({
   );
 
   const activeSocials = useMemo(() => getActiveSocialChannels(draft), [draft]);
+  const hoursPreview = useMemo(() => resolvePublicBusinessHours(draft), [draft]);
+  const dailySchedule = useMemo(
+    () => createDefaultDailySchedule(draft.businessHoursDaily),
+    [draft.businessHoursDaily]
+  );
+
+  const handleUpdateDaySchedule = (
+    dayKey: BusinessDayKey,
+    patch: Partial<BusinessDaySchedule>
+  ) => {
+    const next = dailySchedule.map((row) =>
+      row.day === dayKey ? { ...row, ...patch } : row
+    );
+    onUpdateField('businessHoursDaily', next);
+  };
+
+  const handleApplyMondayToWeekdays = () => {
+    const monday = dailySchedule.find((d) => d.day === 'lunes') || {
+      openTime: '09:00',
+      closeTime: '18:00',
+    };
+    const weekdays = new Set<BusinessDayKey>([
+      'lunes',
+      'martes',
+      'miercoles',
+      'jueves',
+      'viernes',
+    ]);
+    const next = dailySchedule.map((row) =>
+      weekdays.has(row.day)
+        ? { ...row, enabled: true, openTime: monday.openTime, closeTime: monday.closeTime }
+        : row
+    );
+    onUpdateField('businessHoursDaily', next);
+  };
+
+  const handleApplyMondayToAllDays = () => {
+    const monday = dailySchedule.find((d) => d.day === 'lunes') || {
+      openTime: '09:00',
+      closeTime: '18:00',
+    };
+    const next = dailySchedule.map((row) => ({
+      ...row,
+      enabled: true,
+      openTime: monday.openTime,
+      closeTime: monday.closeTime,
+    }));
+    onUpdateField('businessHoursDaily', next);
+  };
+
+  const handleClearDailySchedule = () => {
+    const next = dailySchedule.map((row) => ({ ...row, enabled: false }));
+    onUpdateField('businessHoursDaily', next);
+  };
+
   const storeUrlValid = /^https?:\/\/.+/i.test((draft.storeUrl || '').trim());
   const instagramUrlValid = /^https?:\/\/.+/i.test((draft.instagramUrl || '').trim());
   const tiktokUrlValid = /^https?:\/\/.+/i.test((draft.tiktokUrl || '').trim());
@@ -150,8 +209,11 @@ export function AdminBusinessDataSection({
                 {draft.brandName || 'Dulzara Rewards'}
               </h2>
               <p className="text-xs text-[#765A51]">
-                {draft.legalEntityName || 'Dulzara'} · {draft.businessCity || 'Colombia'} ·{' '}
-                {draft.businessHours || 'Sin horario definido'}
+                {draft.legalEntityName || 'Dulzara'}
+                {draft.businessCity ? ` · ${draft.businessCity}` : ''} ·{' '}
+                {hoursPreview.visible
+                  ? hoursPreview.summaryText
+                  : 'Horario oculto (sin horario público configurado)'}
               </p>
             </div>
           </div>
@@ -451,7 +513,7 @@ export function AdminBusinessDataSection({
               disabled={!canEditSettings}
               value={draft.businessCity || ''}
               onChange={(e) => onUpdateField('businessCity', e.target.value)}
-              placeholder="Barranquilla, Colombia"
+              placeholder="Ej. Ciudad, País"
               className={FIELD_CLASS}
             />
           </label>
@@ -664,34 +726,305 @@ export function AdminBusinessDataSection({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <label className="block space-y-1.5">
-            <span className="text-xs font-bold text-[#3A1B12]">Horarios de atención</span>
-            <input
-              type="text"
-              maxLength={180}
-              disabled={!canEditSettings}
-              value={draft.businessHours || ''}
-              onChange={(e) => onUpdateField('businessHours', e.target.value)}
-              placeholder="Lunes a sábado · 9:00 a.m. – 7:00 p.m."
-              className={FIELD_CLASS}
-            />
-          </label>
+        <label className="block space-y-1.5">
+          <span className="text-xs font-bold text-[#3A1B12]">
+            Información general de contacto y soporte
+          </span>
+          <input
+            type="text"
+            maxLength={320}
+            disabled={!canEditSettings}
+            value={draft.supportInfoText || ''}
+            onChange={(e) => onUpdateField('supportInfoText', e.target.value)}
+            placeholder="Escríbenos por WhatsApp o correo si necesitas ayuda con tus puntos."
+            className={FIELD_CLASS}
+          />
+        </label>
 
-          <label className="block space-y-1.5">
-            <span className="text-xs font-bold text-[#3A1B12]">
-              Información de contacto y soporte
+        {/* Horarios y disponibilidad de atención */}
+        <div className="pt-4 border-t border-[#F1E3DC] space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              <span className="w-9 h-9 rounded-2xl bg-[#FFF0F6] text-[#C8437B] flex items-center justify-center shrink-0">
+                <Clock className="w-4 h-4" aria-hidden="true" />
+              </span>
+              <div>
+                <h4 className="text-sm font-bold text-[#3A1B12]">
+                  Horarios de atención y disponibilidad
+                </h4>
+                <p className="text-xs text-[#765A51] mt-0.5">
+                  Por defecto no se muestra ningún horario en la plataforma hasta que lo configures y actives expresamente aquí.
+                </p>
+              </div>
+            </div>
+
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#EAF7F0] border border-[#BDE4CD] text-[#145334] text-[11px] font-bold">
+              <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+              Dulzara Rewards activo 24 horas
             </span>
-            <input
-              type="text"
-              maxLength={320}
-              disabled={!canEditSettings}
-              value={draft.supportInfoText || ''}
-              onChange={(e) => onUpdateField('supportInfoText', e.target.value)}
-              placeholder="Escríbenos por WhatsApp o correo si necesitas ayuda con tus puntos."
-              className={FIELD_CLASS}
-            />
-          </label>
+          </div>
+
+          <div className="rounded-2xl bg-[#F4FBF7] border border-[#CBEAD7] p-3.5 text-xs text-[#145334] leading-relaxed">
+            <strong>Disponibilidad independiente:</strong> la plataforma web{' '}
+            <strong>{draft.brandName || 'Dulzara Rewards'}</strong> permanece disponible las 24 horas para que las clientas consulten puntos, niveles, referidos, Besties y canjes, independientemente del horario de atención por WhatsApp.
+          </div>
+
+          {/* Toggles principales */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <label className="flex items-start justify-between gap-3 p-3.5 rounded-2xl border border-[#ECDBD2] bg-[#FFFBF8] cursor-pointer">
+              <span className="space-y-0.5">
+                <span className="block text-xs font-bold text-[#3A1B12]">
+                  Mostrar horario de atención en la plataforma
+                </span>
+                <span className="block text-[11px] text-[#765A51]">
+                  Si está desactivado, no aparecerá ningún horario en portada, pie de página, panel de clientas, FAQ ni términos.
+                </span>
+              </span>
+              <input
+                type="checkbox"
+                disabled={!canEditSettings}
+                checked={Boolean(draft.businessHoursEnabled)}
+                onChange={(e) => onUpdateField('businessHoursEnabled', e.target.checked)}
+                className="w-4 h-4 mt-0.5 accent-[#C8437B] shrink-0"
+              />
+            </label>
+
+            <label
+              className={`flex items-start justify-between gap-3 p-3.5 rounded-2xl border transition-colors cursor-pointer ${
+                draft.businessHours24h
+                  ? 'border-[#B9E3CA] bg-[#F2FBF5]'
+                  : 'border-[#ECDBD2] bg-[#FFFBF8]'
+              }`}
+            >
+              <span className="space-y-0.5">
+                <span className="block text-xs font-bold text-[#3A1B12]">
+                  Atención por WhatsApp disponible las 24 horas
+                </span>
+                <span className="block text-[11px] text-[#765A51]">
+                  Actívalo si ofrecen atención continua 24/7 en lugar de horarios por día.
+                </span>
+              </span>
+              <input
+                type="checkbox"
+                disabled={!canEditSettings}
+                checked={Boolean(draft.businessHours24h)}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  onUpdateField('businessHours24h', checked);
+                  if (checked && !draft.businessHoursEnabled) {
+                    onUpdateField('businessHoursEnabled', true);
+                  }
+                }}
+                className="w-4 h-4 mt-0.5 accent-[#1E754B] shrink-0"
+              />
+            </label>
+          </div>
+
+          {/* Configuración 24 horas o por día */}
+          {draft.businessHours24h ? (
+            <label className="block space-y-1.5">
+              <span className="text-xs font-bold text-[#3A1B12]">
+                Mensaje de disponibilidad 24 horas
+              </span>
+              <input
+                type="text"
+                maxLength={180}
+                disabled={!canEditSettings}
+                value={draft.businessHours24hMessage || ''}
+                onChange={(e) => onUpdateField('businessHours24hMessage', e.target.value)}
+                placeholder={DEFAULT_24H_SUPPORT_LABEL}
+                className={FIELD_CLASS}
+              />
+              <p className="text-[11px] text-[#765A51]">
+                Si lo dejas vacío y el horario está visible, se mostrará: «{DEFAULT_24H_SUPPORT_LABEL}».
+              </p>
+            </label>
+          ) : (
+            <div className="rounded-2xl border border-[#ECDBD2] bg-[#FFFBF8] p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-bold text-[#3A1B12]">
+                    Horario personalizado por día (Lunes a Domingo)
+                  </p>
+                  <p className="text-[11px] text-[#765A51]">
+                    Activa solo los días en que atienden por WhatsApp y define su hora de inicio y cierre.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={!canEditSettings}
+                    onClick={handleApplyMondayToWeekdays}
+                    className="px-2.5 py-1 rounded-full bg-white border border-[#ECDBD2] text-[11px] font-semibold text-[#5C3A2E] hover:border-[#C8437B] disabled:opacity-50 cursor-pointer"
+                  >
+                    Copiar Lunes a Lun–Vie
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!canEditSettings}
+                    onClick={handleApplyMondayToAllDays}
+                    className="px-2.5 py-1 rounded-full bg-white border border-[#ECDBD2] text-[11px] font-semibold text-[#5C3A2E] hover:border-[#C8437B] disabled:opacity-50 cursor-pointer"
+                  >
+                    Aplicar a todos los días
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!canEditSettings}
+                    onClick={handleClearDailySchedule}
+                    className="px-2.5 py-1 rounded-full bg-white border border-[#ECDBD2] text-[11px] font-semibold text-[#9B2C4F] hover:border-[#9B2C4F] disabled:opacity-50 cursor-pointer"
+                  >
+                    Desactivar todos
+                  </button>
+                </div>
+              </div>
+
+              <div className="divide-y divide-[#F1E3DC] rounded-2xl bg-white border border-[#F1E3DC]">
+                {BUSINESS_DAYS.map((meta) => {
+                  const row = dailySchedule.find((d) => d.day === meta.key) || {
+                    day: meta.key,
+                    enabled: false,
+                    openTime: '09:00',
+                    closeTime: '18:00',
+                  };
+                  return (
+                    <div
+                      key={meta.key}
+                      className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3"
+                    >
+                      <label className="inline-flex items-center gap-2.5 min-w-[130px] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          disabled={!canEditSettings}
+                          checked={row.enabled}
+                          onChange={(e) =>
+                            handleUpdateDaySchedule(meta.key, { enabled: e.target.checked })
+                          }
+                          aria-label={`Activar horario para ${meta.label}`}
+                          className="w-4 h-4 accent-[#C8437B]"
+                        />
+                        <span
+                          className={`text-xs font-bold ${
+                            row.enabled ? 'text-[#3A1B12]' : 'text-[#9E7C70]'
+                          }`}
+                        >
+                          {meta.label}
+                        </span>
+                      </label>
+
+                      {row.enabled ? (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <label className="inline-flex items-center gap-1.5 text-[11px] text-[#765A51]">
+                            <span>Desde</span>
+                            <input
+                              type="time"
+                              disabled={!canEditSettings}
+                              value={row.openTime}
+                              onChange={(e) =>
+                                handleUpdateDaySchedule(meta.key, { openTime: e.target.value })
+                              }
+                              aria-label={`Hora de apertura ${meta.label}`}
+                              className="px-2.5 py-1.5 rounded-xl border border-[#ECDBD2] bg-[#FFFBF8] text-xs font-semibold text-[#3A1B12] focus:outline-none focus:border-[#C8437B]"
+                            />
+                          </label>
+                          <label className="inline-flex items-center gap-1.5 text-[11px] text-[#765A51]">
+                            <span>Hasta</span>
+                            <input
+                              type="time"
+                              disabled={!canEditSettings}
+                              value={row.closeTime}
+                              onChange={(e) =>
+                                handleUpdateDaySchedule(meta.key, { closeTime: e.target.value })
+                              }
+                              aria-label={`Hora de cierre ${meta.label}`}
+                              className="px-2.5 py-1.5 rounded-xl border border-[#ECDBD2] bg-[#FFFBF8] text-xs font-semibold text-[#3A1B12] focus:outline-none focus:border-[#C8437B]"
+                            />
+                          </label>
+                        </div>
+                      ) : (
+                        <span className="text-[11px] italic text-[#9E7C70]">Sin atención</span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <label className="block space-y-1">
+                <span className="text-[11px] font-bold text-[#5C3A2E]">
+                  Texto resumido personalizado del horario (opcional)
+                </span>
+                <input
+                  type="text"
+                  maxLength={180}
+                  disabled={!canEditSettings}
+                  value={draft.businessHours || ''}
+                  onChange={(e) => onUpdateField('businessHours', e.target.value)}
+                  placeholder="Déjalo vacío para generar el resumen automáticamente desde los días configurados"
+                  className={FIELD_CLASS}
+                />
+              </label>
+            </div>
+          )}
+
+          {/* Mensajes editables relacionados con la disponibilidad */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <label className="block space-y-1.5">
+              <span className="text-xs font-bold text-[#3A1B12]">
+                Mensaje de disponibilidad de atención (opcional)
+              </span>
+              <input
+                type="text"
+                maxLength={260}
+                disabled={!canEditSettings}
+                value={draft.availabilityMessage || ''}
+                onChange={(e) => onUpdateField('availabilityMessage', e.target.value)}
+                placeholder="Ej. Respondemos tus mensajes por WhatsApp en orden de llegada."
+                className={FIELD_CLASS}
+              />
+            </label>
+
+            <label className="block space-y-1.5">
+              <span className="text-xs font-bold text-[#3A1B12]">
+                Mensaje de disponibilidad 24 horas de {draft.brandName || 'Dulzara Rewards'} (opcional)
+              </span>
+              <input
+                type="text"
+                maxLength={260}
+                disabled={!canEditSettings}
+                value={draft.platformAlwaysAvailableMessage || ''}
+                onChange={(e) => onUpdateField('platformAlwaysAvailableMessage', e.target.value)}
+                placeholder="Ej. Tu club Dulzara Rewards está disponible las 24 horas del día."
+                className={FIELD_CLASS}
+              />
+            </label>
+          </div>
+
+          {/* Vista previa del horario público */}
+          <div className="rounded-2xl bg-[#FFF7F3] border border-[#EFE0D8] p-3.5 space-y-1.5">
+            <p className="text-[11px] font-bold uppercase tracking-[0.06em] text-[#A43868]">
+              Vista previa pública del horario y disponibilidad
+            </p>
+            {hoursPreview.visible ? (
+              <p className="text-xs text-[#3A1B12] font-semibold flex items-center gap-1.5">
+                <Clock className="w-3.5 h-3.5 text-[#C8437B] shrink-0" aria-hidden="true" />
+                <span>{hoursPreview.summaryText}</span>
+              </p>
+            ) : (
+              <p className="text-xs text-[#765A51]">
+                No se mostrará ningún horario público{' '}
+                {draft.businessHoursEnabled
+                  ? '(activa al menos un día, la opción 24 horas o escribe un texto resumido).'
+                  : '(visualización desactivada).'}
+              </p>
+            )}
+            {hoursPreview.availabilityMessage && (
+              <p className="text-xs text-[#5C3A2E]">{hoursPreview.availabilityMessage}</p>
+            )}
+            {hoursPreview.platformAlwaysAvailableMessage && (
+              <p className="text-xs text-[#1E754B] font-medium">
+                {hoursPreview.platformAlwaysAvailableMessage}
+              </p>
+            )}
+          </div>
         </div>
       </section>
 

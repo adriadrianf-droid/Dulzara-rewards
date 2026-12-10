@@ -858,7 +858,22 @@ const SETTINGS_FIELD_METADATA: {
   { key: 'tiktokEnabled', label: 'TikTok activo', category: 'Datos del negocio', format: (v) => (v ? 'Activo' : 'Oculto') },
   { key: 'facebookUrl', label: 'Enlace Facebook', category: 'Datos del negocio' },
   { key: 'facebookEnabled', label: 'Facebook activo', category: 'Datos del negocio', format: (v) => (v ? 'Activo' : 'Oculto') },
-  { key: 'businessHours', label: 'Horarios de atención', category: 'Datos del negocio' },
+  { key: 'businessHoursEnabled', label: 'Mostrar horario de atención', category: 'Datos del negocio', format: (v) => (v ? 'Visible' : 'Oculto') },
+  { key: 'businessHours24h', label: 'Atención 24 horas', category: 'Datos del negocio', format: (v) => (v ? 'Sí (24 horas)' : 'Horario personalizado') },
+  {
+    key: 'businessHoursDaily',
+    label: 'Horarios por día',
+    category: 'Datos del negocio',
+    format: (v) => {
+      if (!Array.isArray(v) || v.length === 0) return 'Sin días configurados';
+      const activeCount = v.filter((d) => d && typeof d === 'object' && (d as { enabled?: boolean }).enabled).length;
+      return activeCount > 0 ? `${activeCount} día(s) activo(s)` : 'Sin días activos';
+    },
+  },
+  { key: 'businessHours', label: 'Resumen personalizado de horario', category: 'Datos del negocio' },
+  { key: 'businessHours24hMessage', label: 'Mensaje de atención 24 horas', category: 'Datos del negocio' },
+  { key: 'availabilityMessage', label: 'Mensaje de disponibilidad', category: 'Datos del negocio' },
+  { key: 'platformAlwaysAvailableMessage', label: 'Mensaje de disponibilidad 24/7 de la plataforma', category: 'Datos del negocio' },
   { key: 'supportInfoText', label: 'Información de contacto y soporte', category: 'Datos del negocio' },
   { key: 'whatsappDefaultInquiryMessage', label: 'Mensaje WhatsApp (consulta pública)', category: 'Datos del negocio' },
   { key: 'whatsappDefaultMemberHelpMessage', label: 'Mensaje WhatsApp (ayuda clienta)', category: 'Datos del negocio' },

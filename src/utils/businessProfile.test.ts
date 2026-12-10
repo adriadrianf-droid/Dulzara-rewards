@@ -2,10 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildBusinessWhatsappUrl,
+  DEFAULT_24H_SUPPORT_LABEL,
+  formatDailyScheduleSummary,
   formatInternationalWhatsappDisplay,
+  formatTime12hEs,
   getActiveSocialChannels,
   isSafeHttpOrAssetUrl,
   renderWhatsappMessageTemplate,
+  resolvePublicBusinessHours,
   validateInternationalWhatsapp,
 } from './businessProfile';
 import {
@@ -192,6 +196,7 @@ test('dynamic Terms and FAQ automatically include custom business contact, hours
     whatsappEnabled: true,
     supportEmail: 'ayuda@dulzara.co',
     supportEmailEnabled: true,
+    businessHoursEnabled: true,
     businessHours: 'Lunes a sábado 9:00 a.m. - 6:00 p.m.',
     termsCustomFooter: 'Política adicional de garantía y atención preferencial.',
   });
@@ -219,4 +224,123 @@ test('dynamic Terms and FAQ automatically include custom business contact, hours
     tienda: custom.storeName,
   });
   assert.equal(rendered, 'Hola Dulzara VIP Club desde Dulzara Shop');
+});
+
+test('default settings hide all business hours and legacy hardcoded schedule is stripped automatically', () => {
+  const defaults = normalizeProgramSettings(DEFAULT_PROGRAM_SETTINGS);
+  assert.equal(defaults.businessHours, '');
+  assert.equal(defaults.businessHoursEnabled, false);
+  assert.equal(defaults.businessHours24h, false);
+
+  const defaultDisplay = resolvePublicBusinessHours(defaults);
+  assert.equal(defaultDisplay.visible, false);
+  assert.equal(defaultDisplay.summaryText, '');
+
+  const defaultFaqs = buildDynamicFaqItems(defaults);
+  const contactFaq = defaultFaqs.find((f) => f.q.toLowerCase().includes('soporte'));
+  assert.ok(contactFaq);
+  assert.equal(contactFaq.q.includes('horario'), false);
+  assert.equal(contactFaq.a.includes('9:00'), false);
+  assert.equal(contactFaq.a.includes('300 000 0000'), false);
+  assert.ok(contactFaq.a.includes('24 horas'));
+
+  const defaultTermsText = buildDynamicTermsSections(defaults)
+    .flatMap((s) => [s.title, ...s.paragraphs, ...(s.bullets || [])])
+    .join('\n');
+  assert.equal(defaultTermsText.includes('Horarios de atención'), false);
+  assert.equal(defaultTermsText.includes('300 000 0000'), false);
+  assert.ok(defaultTermsText.includes('24 horas'));
+
+  // Simulate an older Firestore document that still had the legacy unestablished schedule saved
+  const legacyDoc = normalizeProgramSettings({
+    ...DEFAULT_PROGRAM_SETTINGS,
+    businessHours: 'Lunes a sábado · 9:00 a.m. – 7:00 p.m. (hora Colombia)',
+    businessHoursEnabled: undefined,
+  });
+  assert.equal(legacyDoc.businessHours, '');
+  assert.equal(legacyDoc.businessHoursEnabled, false);
+  assert.equal(resolvePublicBusinessHours(legacyDoc).visible, false);
+});
+
+test('custom per-day schedule, 24h mode, and editable availability messages resolve and validate cleanly', () => {
+  assert.equal(formatTime12hEs('09:00'), '9:00 a.m.');
+  assert.equal(formatTime12hEs('19:30'), '7:30 p.m.');
+  assert.equal(formatTime12hEs('00:15'), '12:15 a.m.');
+  assert.equal(formatTime12hEs('12:00'), '12:00 p.m.');
+
+  const summary = formatDailyScheduleSummary([
+    { day: 'lunes', enabled: true, openTime: '08:30', closeTime: '17:30' },
+    { day: 'martes', enabled: true, openTime: '08:30', closeTime: '17:30' },
+    { day: 'miercoles', enabled: true, openTime: '08:30', closeTime: '17:30' },
+    { day: 'jueves', enabled: true, openTime: '08:30', closeTime: '17:30' },
+    { day: 'viernes', enabled: true, openTime: '08:30', closeTime: '17:30' },
+    { day: 'sabado', enabled: true, openTime: '10:00', closeTime: '14:00' },
+    { day: 'domingo', enabled: false, openTime: '09:00', closeTime: '18:00' },
+  ]);
+  assert.equal(
+    summary,
+    'Lunes a viernes: 8:30 a.m. – 5:30 p.m. · Sábado: 10:00 a.m. – 2:00 p.m.'
+  );
+
+  const perDaySettings = normalizeProgramSettings({
+    ...DEFAULT_PROGRAM_SETTINGS,
+    businessHoursEnabled: true,
+    businessHours24h: false,
+    businessHoursDaily: [
+      { day: 'lunes', enabled: true, openTime: '08:30', closeTime: '17:30' },
+      { day: 'miercoles', enabled: true, openTime: '10:00', closeTime: '16:00' },
+    ],
+    availabilityMessage: 'Respondemos WhatsApp en orden de llegada.',
+    platformAlwaysAvailableMessage: 'Dulzara Rewards en línea 24/7 sin interrupciones.',
+  });
+
+  const perDayDisplay = resolvePublicBusinessHours(perDaySettings);
+  assert.equal(perDayDisplay.visible, true);
+  assert.equal(perDayDisplay.is24h, false);
+  assert.equal(
+    perDayDisplay.summaryText,
+    'Lunes: 8:30 a.m. – 5:30 p.m. · Miércoles: 10:00 a.m. – 4:00 p.m.'
+  );
+  assert.equal(perDayDisplay.dailyLines.length, 7);
+  assert.equal(perDayDisplay.availabilityMessage, 'Respondemos WhatsApp en orden de llegada.');
+  assert.equal(
+    perDayDisplay.platformAlwaysAvailableMessage,
+    'Dulzara Rewards en línea 24/7 sin interrupciones.'
+  );
+
+  // 24-hour mode with default and custom message
+  const mode24Default = resolvePublicBusinessHours({
+    ...DEFAULT_PROGRAM_SETTINGS,
+    businessHoursEnabled: true,
+    businessHours24h: true,
+  });
+  assert.equal(mode24Default.visible, true);
+  assert.equal(mode24Default.is24h, true);
+  assert.equal(mode24Default.summaryText, DEFAULT_24H_SUPPORT_LABEL);
+
+  const mode24Custom = resolvePublicBusinessHours({
+    ...DEFAULT_PROGRAM_SETTINGS,
+    businessHoursEnabled: true,
+    businessHours24h: true,
+    businessHours24hMessage: 'Soporte continuo por WhatsApp 24/7',
+  });
+  assert.equal(mode24Custom.summaryText, 'Soporte continuo por WhatsApp 24/7');
+
+  // Disabling visibility hides schedule even when 24h or daily hours exist
+  const hiddenAgain = resolvePublicBusinessHours({
+    ...perDaySettings,
+    businessHoursEnabled: false,
+    businessHours24h: true,
+  });
+  assert.equal(hiddenAgain.visible, false);
+  assert.equal(hiddenAgain.summaryText, '');
+
+  // Validation rejects identical open/close time on enabled day
+  const invalidHours = validateProgramSettingsPayload({
+    ...perDaySettings,
+    businessHoursDaily: [
+      { day: 'lunes', enabled: true, openTime: '09:00', closeTime: '09:00' },
+    ],
+  });
+  assert.equal(invalidHours.valid, false);
 });

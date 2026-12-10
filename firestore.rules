@@ -378,6 +378,12 @@ service cloud.firestore {
         && isOptionalString(data, 'facebookUrl', 240)
         && (!('facebookEnabled' in data) || data.facebookEnabled is bool)
         && isOptionalString(data, 'businessHours', 180)
+        && (!('businessHoursEnabled' in data) || data.businessHoursEnabled is bool)
+        && (!('businessHours24h' in data) || data.businessHours24h is bool)
+        && (!('businessHoursDaily' in data) || (data.businessHoursDaily is list && data.businessHoursDaily.size() <= 7))
+        && isOptionalString(data, 'businessHours24hMessage', 180)
+        && isOptionalString(data, 'availabilityMessage', 260)
+        && isOptionalString(data, 'platformAlwaysAvailableMessage', 260)
         && isOptionalString(data, 'supportInfoText', 320)
         && isOptionalString(data, 'whatsappDefaultInquiryMessage', 360)
         && isOptionalString(data, 'whatsappDefaultMemberHelpMessage', 360)
@@ -493,7 +499,9 @@ service cloud.firestore {
           'whatsappNumber', 'whatsappEnabled',
           'supportEmail', 'supportEmailEnabled', 'commercialEmail',
           'instagramUrl', 'instagramEnabled', 'tiktokUrl', 'tiktokEnabled', 'facebookUrl', 'facebookEnabled',
-          'businessHours', 'supportInfoText',
+          'businessHours', 'businessHoursEnabled', 'businessHours24h', 'businessHoursDaily',
+          'businessHours24hMessage', 'availabilityMessage', 'platformAlwaysAvailableMessage',
+          'supportInfoText',
           'whatsappDefaultInquiryMessage', 'whatsappDefaultMemberHelpMessage',
           'whatsappDefaultMemberIdMessage', 'whatsappDefaultRedemptionMessage',
           'welcomeTitle', 'welcomeSubtitle', 'termsCustomFooter', 'privacyCustomPolicyNote',

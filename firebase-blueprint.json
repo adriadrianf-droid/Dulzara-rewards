@@ -357,6 +357,27 @@
         "facebookUrl": { "type": "string", "maxLength": 240 },
         "facebookEnabled": { "type": "boolean" },
         "businessHours": { "type": "string", "maxLength": 180 },
+        "businessHoursEnabled": { "type": "boolean" },
+        "businessHours24h": { "type": "boolean" },
+        "businessHoursDaily": {
+          "type": "array",
+          "maxItems": 7,
+          "items": {
+            "type": "object",
+            "properties": {
+              "day": {
+                "type": "string",
+                "enum": ["lunes", "martes", "miercoles", "jueves", "viernes", "sabado", "domingo"]
+              },
+              "enabled": { "type": "boolean" },
+              "openTime": { "type": "string", "maxLength": 5 },
+              "closeTime": { "type": "string", "maxLength": 5 }
+            }
+          }
+        },
+        "businessHours24hMessage": { "type": "string", "maxLength": 180 },
+        "availabilityMessage": { "type": "string", "maxLength": 260 },
+        "platformAlwaysAvailableMessage": { "type": "string", "maxLength": 260 },
         "supportInfoText": { "type": "string", "maxLength": 320 },
         "whatsappDefaultInquiryMessage": { "type": "string", "maxLength": 360 },
         "whatsappDefaultMemberHelpMessage": { "type": "string", "maxLength": 360 },

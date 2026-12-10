@@ -688,11 +688,40 @@ export function validateProgramSettingsPayload(
     }
   }
 
+  if (Array.isArray(candidate.businessHoursDaily)) {
+    if (candidate.businessHoursDaily.length > 7) {
+      errors.push('El horario personalizado admite máximo 7 días de la semana.');
+    }
+    const validDays = new Set([
+      'lunes',
+      'martes',
+      'miercoles',
+      'jueves',
+      'viernes',
+      'sabado',
+      'domingo',
+    ]);
+    const timeRegex = /^([01]\d|2[0-3]):[0-5]\d$/;
+    for (const row of candidate.businessHoursDaily) {
+      if (!validDays.has(row.day)) {
+        errors.push('Se detectó un día inválido en el horario personalizado.');
+      }
+      if (!timeRegex.test(row.openTime) || !timeRegex.test(row.closeTime)) {
+        errors.push(`Formato de hora inválido en el día ${row.day}. Usa formato HH:MM.`);
+      } else if (row.enabled && row.openTime === row.closeTime) {
+        errors.push(`La hora de apertura y cierre en ${row.day} no pueden ser iguales.`);
+      }
+    }
+  }
+
   const textFieldsToCheck: [string | undefined, string, number][] = [
     [candidate.storeName, 'Nombre de la tienda', 80],
     [candidate.legalEntityName, 'Razón social / responsable legal', 100],
     [candidate.businessCity, 'Ciudad / ubicación comercial', 100],
-    [candidate.businessHours, 'Horarios de atención', 180],
+    [candidate.businessHours, 'Resumen de horarios de atención', 180],
+    [candidate.businessHours24hMessage, 'Mensaje de atención 24 horas', 180],
+    [candidate.availabilityMessage, 'Mensaje de disponibilidad de atención', 260],
+    [candidate.platformAlwaysAvailableMessage, 'Mensaje de disponibilidad 24/7 de la plataforma', 260],
     [candidate.supportInfoText, 'Información de contacto y soporte', 320],
     [candidate.whatsappDefaultInquiryMessage, 'Mensaje predeterminado de WhatsApp (consulta)', 360],
     [candidate.whatsappDefaultMemberHelpMessage, 'Mensaje predeterminado de WhatsApp (ayuda clienta)', 360],

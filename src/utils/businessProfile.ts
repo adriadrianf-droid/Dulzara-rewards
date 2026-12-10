@@ -1,4 +1,4 @@
-import { ProgramSettings } from '../types/loyalty';
+import { BusinessDayKey, BusinessDaySchedule, ProgramSettings } from '../types/loyalty';
 import {
   buildWhatsappContactUrl,
   DEFAULT_PROGRAM_SETTINGS,
@@ -100,6 +100,15 @@ export function formatInternationalWhatsappDisplay(raw: string): string {
     return `+${cc} ${local.slice(0, 3)} ${local.slice(3, 6)} ${local.slice(6)}`;
   }
   return `+${digits}`;
+}
+
+/**
+ * Returns true if the WhatsApp number is empty or still the unconfigured default placeholder (+573000000000).
+ */
+export function isPlaceholderWhatsappNumber(raw: string | undefined): boolean {
+  const digits = (raw || '').replace(/\D/g, '');
+  if (!digits) return true;
+  return digits === '573000000000' || /^0+$/.test(digits);
 }
 
 /**
@@ -278,4 +287,197 @@ export function syncDocumentBrandMetadata(
       linkEl.setAttribute('href', desiredFavicon);
     }
   }
+}
+
+export interface BusinessDayMeta {
+  key: BusinessDayKey;
+  label: string;
+  shortLabel: string;
+}
+
+export const BUSINESS_DAYS: BusinessDayMeta[] = [
+  { key: 'lunes', label: 'Lunes', shortLabel: 'Lun' },
+  { key: 'martes', label: 'Martes', shortLabel: 'Mar' },
+  { key: 'miercoles', label: 'Miércoles', shortLabel: 'Mié' },
+  { key: 'jueves', label: 'Jueves', shortLabel: 'Jue' },
+  { key: 'viernes', label: 'Viernes', shortLabel: 'Vie' },
+  { key: 'sabado', label: 'Sábado', shortLabel: 'Sáb' },
+  { key: 'domingo', label: 'Domingo', shortLabel: 'Dom' },
+];
+
+/**
+ * Creates a neutral editable 7-day schedule template (all days disabled by default
+ * so no hours are shown until explicitly activated by an administrator).
+ */
+export function createDefaultDailySchedule(
+  existing?: BusinessDaySchedule[]
+): BusinessDaySchedule[] {
+  const byDay = new Map<BusinessDayKey, BusinessDaySchedule>();
+  if (Array.isArray(existing)) {
+    for (const item of existing) {
+      if (item?.day) byDay.set(item.day, item);
+    }
+  }
+  return BUSINESS_DAYS.map((meta) => {
+    const found = byDay.get(meta.key);
+    return {
+      day: meta.key,
+      enabled: Boolean(found?.enabled),
+      openTime: found?.openTime || '09:00',
+      closeTime: found?.closeTime || '18:00',
+    };
+  });
+}
+
+/**
+ * Formats a 24-hour HH:MM string (e.g. "14:30") into clean Spanish 12-hour format ("2:30 p.m.").
+ */
+export function formatTime12hEs(hhmm: string): string {
+  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec((hhmm || '').trim());
+  if (!match) return hhmm;
+  const hour24 = Number(match[1]);
+  const minutes = match[2];
+  const period = hour24 >= 12 ? 'p.m.' : 'a.m.';
+  const hour12 = hour24 % 12 === 0 ? 12 : hour24 % 12;
+  return `${hour12}:${minutes} ${period}`;
+}
+
+/**
+ * Groups consecutive enabled days with identical open/close times into a clean human-readable summary.
+ * Example: "Lunes a viernes: 9:00 a.m. – 6:00 p.m. · Sábado: 10:00 a.m. – 2:00 p.m."
+ */
+export function formatDailyScheduleSummary(days: BusinessDaySchedule[]): string {
+  const full = createDefaultDailySchedule(days);
+  const enabledDays = full.filter((d) => d.enabled);
+  if (enabledDays.length === 0) return '';
+
+  interface ScheduleGroup {
+    startIdx: number;
+    endIdx: number;
+    range: string;
+  }
+
+  const groups: ScheduleGroup[] = [];
+  for (let i = 0; i < full.length; i++) {
+    const item = full[i];
+    if (!item.enabled) continue;
+    const range = `${formatTime12hEs(item.openTime)} – ${formatTime12hEs(item.closeTime)}`;
+    const prev = groups[groups.length - 1];
+    if (prev && prev.endIdx === i - 1 && prev.range === range) {
+      prev.endIdx = i;
+    } else {
+      groups.push({ startIdx: i, endIdx: i, range });
+    }
+  }
+
+  return groups
+    .map((g) => {
+      const startLabel = BUSINESS_DAYS[g.startIdx].label;
+      const endLabel = BUSINESS_DAYS[g.endIdx].label;
+      if (g.startIdx === 0 && g.endIdx === 6) {
+        return `Todos los días: ${g.range}`;
+      }
+      if (g.startIdx === g.endIdx) {
+        return `${startLabel}: ${g.range}`;
+      }
+      if (g.endIdx === g.startIdx + 1) {
+        return `${startLabel} y ${endLabel.toLowerCase()}: ${g.range}`;
+      }
+      return `${startLabel} a ${endLabel.toLowerCase()}: ${g.range}`;
+    })
+    .join(' · ');
+}
+
+export interface PublicBusinessHoursDisplay {
+  /** Strictly false by default until enabled and configured by an administrator */
+  visible: boolean;
+  is24h: boolean;
+  /** Compact one-line summary for footers, FAQ, and Terms (empty when visible === false) */
+  summaryText: string;
+  /** Detailed day-by-day rows when custom per-day schedule is active */
+  dailyLines: { day: BusinessDayKey; label: string; value: string; enabled: boolean }[];
+  /** Optional admin-configured support availability note */
+  availabilityMessage: string;
+  /** Optional admin-configured message confirming 24/7 availability of Dulzara Rewards */
+  platformAlwaysAvailableMessage: string;
+}
+
+export const DEFAULT_24H_SUPPORT_LABEL = 'Atención por WhatsApp disponible las 24 horas';
+
+/**
+ * Single source of truth for displaying business hours & availability across the entire app.
+ * Guarantees that NO schedule is shown publicly unless explicitly enabled and configured.
+ */
+export function resolvePublicBusinessHours(
+  rawSettings: Partial<ProgramSettings> | null | undefined
+): PublicBusinessHoursDisplay {
+  const s = normalizeProgramSettings(rawSettings ?? DEFAULT_PROGRAM_SETTINGS);
+  const availabilityMessage = (s.availabilityMessage || '').trim();
+  const platformAlwaysAvailableMessage = (s.platformAlwaysAvailableMessage || '').trim();
+
+  if (!s.businessHoursEnabled) {
+    return {
+      visible: false,
+      is24h: false,
+      summaryText: '',
+      dailyLines: [],
+      availabilityMessage,
+      platformAlwaysAvailableMessage,
+    };
+  }
+
+  if (s.businessHours24h) {
+    const custom24h = (s.businessHours24hMessage || '').trim();
+    return {
+      visible: true,
+      is24h: true,
+      summaryText: custom24h || DEFAULT_24H_SUPPORT_LABEL,
+      dailyLines: [],
+      availabilityMessage,
+      platformAlwaysAvailableMessage,
+    };
+  }
+
+  const normalizedDaily = createDefaultDailySchedule(s.businessHoursDaily);
+  const hasEnabledDays = normalizedDaily.some((d) => d.enabled);
+  const customFreeText = (s.businessHours || '').trim();
+
+  if (hasEnabledDays) {
+    const autoSummary = formatDailyScheduleSummary(normalizedDaily);
+    return {
+      visible: true,
+      is24h: false,
+      summaryText: customFreeText || autoSummary,
+      dailyLines: normalizedDaily.map((d, idx) => ({
+        day: d.day,
+        label: BUSINESS_DAYS[idx].label,
+        enabled: d.enabled,
+        value: d.enabled
+          ? `${formatTime12hEs(d.openTime)} – ${formatTime12hEs(d.closeTime)}`
+          : 'Sin atención',
+      })),
+      availabilityMessage,
+      platformAlwaysAvailableMessage,
+    };
+  }
+
+  if (customFreeText) {
+    return {
+      visible: true,
+      is24h: false,
+      summaryText: customFreeText,
+      dailyLines: [],
+      availabilityMessage,
+      platformAlwaysAvailableMessage,
+    };
+  }
+
+  return {
+    visible: false,
+    is24h: false,
+    summaryText: '',
+    dailyLines: [],
+    availabilityMessage,
+    platformAlwaysAvailableMessage,
+  };
 }

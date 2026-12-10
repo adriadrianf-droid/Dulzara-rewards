@@ -58,6 +58,7 @@ import {
   buildBusinessWhatsappUrl,
   getActiveSocialChannels,
   isSafeHttpOrAssetUrl,
+  resolvePublicBusinessHours,
 } from '../utils/businessProfile';
 import {
   calculatePointsCopValue,
@@ -327,6 +328,7 @@ export function MemberDashboard() {
   const showSupportEmail =
     settings.supportEmailEnabled !== false && Boolean(settings.supportEmail?.trim());
   const activeSocials = getActiveSocialChannels(settings);
+  const hoursDisplay = resolvePublicBusinessHours(settings);
   const unreadNotifsCount = notifications.filter((n) => !n.read).length;
   const celebrationNotif = notifications.find(
     (n) =>
@@ -1102,14 +1104,58 @@ export function MemberDashboard() {
                   </a>
                 )}
 
-                {(settings.businessHours || settings.supportInfoText || activeSocials.length > 0) && (
+                {(hoursDisplay.visible ||
+                  hoursDisplay.availabilityMessage ||
+                  hoursDisplay.platformAlwaysAvailableMessage ||
+                  settings.supportInfoText ||
+                  activeSocials.length > 0) && (
                   <div className="px-5 py-4 space-y-2.5 bg-[#FFFBF8]">
-                    {settings.businessHours && (
-                      <p className="text-xs text-[#5C3A2E] flex items-center gap-2">
-                        <Clock className="w-3.5 h-3.5 text-[#C8437B] shrink-0" aria-hidden="true" />
-                        <span>
-                          <strong>Horario:</strong> {settings.businessHours}
-                        </span>
+                    {hoursDisplay.visible && hoursDisplay.summaryText && (
+                      <div className="space-y-1.5">
+                        <p className="text-xs text-[#5C3A2E] flex items-start gap-2">
+                          <Clock
+                            className="w-3.5 h-3.5 text-[#C8437B] shrink-0 mt-0.5"
+                            aria-hidden="true"
+                          />
+                          <span>
+                            {hoursDisplay.is24h ? (
+                              <strong className="text-[#1E754B]">{hoursDisplay.summaryText}</strong>
+                            ) : (
+                              <>
+                                <strong>Horario de atención:</strong> {hoursDisplay.summaryText}
+                              </>
+                            )}
+                          </span>
+                        </p>
+                        {!hoursDisplay.is24h && hoursDisplay.dailyLines.length > 0 && (
+                          <div className="pl-5 grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-[11px] text-[#785447]">
+                            {hoursDisplay.dailyLines.map((row) => (
+                              <div
+                                key={row.day}
+                                className="flex items-center justify-between gap-2 border-b border-[#F5E8E0]/80 pb-0.5"
+                              >
+                                <span className="font-semibold text-[#5C3A2E]">{row.label}</span>
+                                <span
+                                  className={
+                                    row.enabled ? 'text-[#5C3A2E]' : 'text-[#A2857A] italic'
+                                  }
+                                >
+                                  {row.value}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    {hoursDisplay.availabilityMessage && (
+                      <p className="text-xs text-[#5C3A2E] leading-relaxed">
+                        {hoursDisplay.availabilityMessage}
+                      </p>
+                    )}
+                    {hoursDisplay.platformAlwaysAvailableMessage && (
+                      <p className="text-xs text-[#1E754B] font-medium leading-relaxed">
+                        {hoursDisplay.platformAlwaysAvailableMessage}
                       </p>
                     )}
                     {settings.supportInfoText && (

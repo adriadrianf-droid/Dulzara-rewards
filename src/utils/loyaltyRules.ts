@@ -1,11 +1,60 @@
 import {
   BestieCountBonusTier,
+  BusinessDayKey,
+  BusinessDaySchedule,
   LoyaltyTier,
   ProgramSettings,
   RoundingMode,
   SCHEMA_LIMITS,
   TierId,
 } from '../types/loyalty';
+
+const VALID_BUSINESS_DAY_KEYS: BusinessDayKey[] = [
+  'lunes',
+  'martes',
+  'miercoles',
+  'jueves',
+  'viernes',
+  'sabado',
+  'domingo',
+];
+
+function isValidTime24h(value: unknown): value is string {
+  return typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value.trim());
+}
+
+/**
+ * Detects an old auto-seeded placeholder schedule string that was previously stored
+ * before custom per-day/24h schedule settings existed, so it is never displayed publicly.
+ */
+export function isLegacyUnconfiguredScheduleText(value: string | undefined): boolean {
+  const normalized = (value || '').trim().toLowerCase();
+  if (!normalized) return false;
+  return /^lunes a s[aá]bado\s*[·\-–]\s*9:00\s*a\.m\.\s*[–\-]\s*7:00\s*p\.m\.(?:\s*\(hora colombia\))?$/.test(
+    normalized
+  );
+}
+
+export function sanitizeBusinessHoursDaily(raw: unknown): BusinessDaySchedule[] {
+  if (!Array.isArray(raw)) return [];
+  const byDay = new Map<BusinessDayKey, BusinessDaySchedule>();
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const candidate = item as Partial<BusinessDaySchedule>;
+    if (!candidate.day || !VALID_BUSINESS_DAY_KEYS.includes(candidate.day)) continue;
+    const enabled = Boolean(candidate.enabled);
+    const openTime = isValidTime24h(candidate.openTime) ? candidate.openTime.trim() : '09:00';
+    const closeTime = isValidTime24h(candidate.closeTime) ? candidate.closeTime.trim() : '18:00';
+    byDay.set(candidate.day, {
+      day: candidate.day,
+      enabled,
+      openTime,
+      closeTime,
+    });
+  }
+  if (byDay.size === 0) return [];
+  return VALID_BUSINESS_DAY_KEYS.filter((k) => byDay.has(k)).map((k) => byDay.get(k)!);
+}
 
 export const DEFAULT_TIERS: LoyaltyTier[] = [
   {
@@ -76,7 +125,13 @@ export const DEFAULT_PROGRAM_SETTINGS: ProgramSettings = {
   tiktokEnabled: false,
   facebookUrl: '',
   facebookEnabled: false,
-  businessHours: 'Lunes a sábado · 9:00 a.m. – 7:00 p.m. (hora Colombia)',
+  businessHours: '',
+  businessHoursEnabled: false,
+  businessHours24h: false,
+  businessHoursDaily: [],
+  businessHours24hMessage: '',
+  availabilityMessage: '',
+  platformAlwaysAvailableMessage: '',
   supportInfoText:
     'Escríbenos por nuestros canales oficiales si tienes dudas sobre tus compras, DulziPoints o canjes.',
   whatsappDefaultInquiryMessage:
@@ -326,13 +381,31 @@ export function normalizeProgramSettings(
     tiktokEnabled: Boolean(raw.tiktokEnabled),
     facebookUrl: (raw.facebookUrl ?? '').trim().slice(0, 240),
     facebookEnabled: Boolean(raw.facebookEnabled),
-    businessHours: (
-      raw.businessHours ??
-      DEFAULT_PROGRAM_SETTINGS.businessHours ??
-      ''
-    )
+    businessHours: (() => {
+      const candidate = (raw.businessHours ?? '').trim().slice(0, 180);
+      return isLegacyUnconfiguredScheduleText(candidate) ? '' : candidate;
+    })(),
+    businessHoursDaily: sanitizeBusinessHoursDaily(raw.businessHoursDaily),
+    businessHours24h: Boolean(raw.businessHours24h),
+    businessHoursEnabled: (() => {
+      if (raw.businessHoursEnabled !== undefined) {
+        return Boolean(raw.businessHoursEnabled);
+      }
+      const cleanLegacy = (raw.businessHours ?? '').trim();
+      if (cleanLegacy && !isLegacyUnconfiguredScheduleText(cleanLegacy)) {
+        return true;
+      }
+      const daily = sanitizeBusinessHoursDaily(raw.businessHoursDaily);
+      if (Boolean(raw.businessHours24h) || daily.some((d) => d.enabled)) {
+        return true;
+      }
+      return false;
+    })(),
+    businessHours24hMessage: (raw.businessHours24hMessage ?? '').trim().slice(0, 180),
+    availabilityMessage: (raw.availabilityMessage ?? '').trim().slice(0, 260),
+    platformAlwaysAvailableMessage: (raw.platformAlwaysAvailableMessage ?? '')
       .trim()
-      .slice(0, 180),
+      .slice(0, 260),
     supportInfoText: (
       raw.supportInfoText ??
       DEFAULT_PROGRAM_SETTINGS.supportInfoText ??
@@ -1193,7 +1266,21 @@ export function buildProgramSettingsWritePayload(
     tiktokEnabled: Boolean(normalizedCandidate.tiktokEnabled),
     facebookUrl: (normalizedCandidate.facebookUrl ?? '').trim().slice(0, 240),
     facebookEnabled: Boolean(normalizedCandidate.facebookEnabled),
-    businessHours: (normalizedCandidate.businessHours ?? '').trim().slice(0, 180),
+    businessHours: isLegacyUnconfiguredScheduleText(normalizedCandidate.businessHours)
+      ? ''
+      : (normalizedCandidate.businessHours ?? '').trim().slice(0, 180),
+    businessHoursEnabled: Boolean(normalizedCandidate.businessHoursEnabled),
+    businessHours24h: Boolean(normalizedCandidate.businessHours24h),
+    businessHoursDaily: sanitizeBusinessHoursDaily(normalizedCandidate.businessHoursDaily),
+    businessHours24hMessage: (normalizedCandidate.businessHours24hMessage ?? '')
+      .trim()
+      .slice(0, 180),
+    availabilityMessage: (normalizedCandidate.availabilityMessage ?? '')
+      .trim()
+      .slice(0, 260),
+    platformAlwaysAvailableMessage: (normalizedCandidate.platformAlwaysAvailableMessage ?? '')
+      .trim()
+      .slice(0, 260),
     supportInfoText: (normalizedCandidate.supportInfoText ?? '').trim().slice(0, 320),
     whatsappDefaultInquiryMessage: (normalizedCandidate.whatsappDefaultInquiryMessage ?? '')
       .trim()

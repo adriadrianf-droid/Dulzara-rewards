@@ -2,6 +2,8 @@ import { LoyaltyTier, ProgramSettings, RoundingMode } from '../types/loyalty';
 import {
   formatInternationalWhatsappDisplay,
   getActiveSocialChannels,
+  isPlaceholderWhatsappNumber,
+  resolvePublicBusinessHours,
 } from './businessProfile';
 import {
   calculateEarnedPoints,
@@ -226,7 +228,11 @@ export function buildDynamicFaqItems(rawSettings: ProgramSettings): DynamicFaqIt
   ];
 
   const contactChannels: string[] = [];
-  if (s.whatsappEnabled !== false && s.whatsappNumber) {
+  if (
+    s.whatsappEnabled !== false &&
+    s.whatsappNumber &&
+    !isPlaceholderWhatsappNumber(s.whatsappNumber)
+  ) {
     contactChannels.push(`WhatsApp oficial ${formatInternationalWhatsappDisplay(s.whatsappNumber)}`);
   }
   if (s.supportEmailEnabled !== false && s.supportEmail) {
@@ -238,19 +244,39 @@ export function buildDynamicFaqItems(rawSettings: ProgramSettings): DynamicFaqIt
       `redes oficiales (${activeSocials.map((ch) => ch.label).join(', ')})`
     );
   }
-  if (contactChannels.length > 0 || s.businessHours || s.supportInfoText) {
+  const hoursDisplay = resolvePublicBusinessHours(s);
+  if (
+    contactChannels.length > 0 ||
+    hoursDisplay.visible ||
+    hoursDisplay.availabilityMessage ||
+    hoursDisplay.platformAlwaysAvailableMessage ||
+    s.supportInfoText
+  ) {
     const parts: string[] = [];
     if (contactChannels.length > 0) {
       parts.push(`Puedes escribirnos a través de ${contactChannels.join(', ')}.`);
     }
-    if (s.businessHours) {
-      parts.push(`Horario de atención: ${s.businessHours}.`);
+    if (hoursDisplay.visible && hoursDisplay.summaryText) {
+      parts.push(
+        hoursDisplay.is24h
+          ? `${hoursDisplay.summaryText}.`
+          : `Horario de atención: ${hoursDisplay.summaryText}.`
+      );
+    }
+    if (hoursDisplay.availabilityMessage) {
+      parts.push(hoursDisplay.availabilityMessage);
     }
     if (s.supportInfoText) {
       parts.push(s.supportInfoText);
     }
+    parts.push(
+      hoursDisplay.platformAlwaysAvailableMessage ||
+        `La plataforma ${s.brandName} está disponible las 24 horas del día, independientemente del horario de atención por WhatsApp.`
+    );
     items.push({
-      q: `¿Cómo contacto a soporte de ${s.brandName} y cuál es el horario de atención?`,
+      q: hoursDisplay.visible
+        ? `¿Cómo contacto a soporte de ${s.brandName} y cuál es el horario de atención?`
+        : `¿Cómo contacto a soporte de ${s.brandName}?`,
       a: parts.join(' '),
     });
   }
@@ -372,8 +398,13 @@ export function buildDynamicTermsSections(rawSettings: ProgramSettings): Dynamic
     },
   ];
 
+  const hoursDisplay = resolvePublicBusinessHours(s);
   const contactBullets: string[] = [];
-  if (s.whatsappEnabled !== false && s.whatsappNumber) {
+  if (
+    s.whatsappEnabled !== false &&
+    s.whatsappNumber &&
+    !isPlaceholderWhatsappNumber(s.whatsappNumber)
+  ) {
     contactBullets.push(
       `WhatsApp oficial: ${formatInternationalWhatsappDisplay(s.whatsappNumber)}`
     );
@@ -384,13 +415,24 @@ export function buildDynamicTermsSections(rawSettings: ProgramSettings): Dynamic
   if (s.storeLinkEnabled !== false && s.storeUrl) {
     contactBullets.push(`Tienda oficial (${storeName}): ${s.storeUrl}`);
   }
-  if (s.businessHours) {
-    contactBullets.push(`Horarios de atención: ${s.businessHours}`);
+  if (hoursDisplay.visible && hoursDisplay.summaryText) {
+    contactBullets.push(
+      hoursDisplay.is24h
+        ? `Disponibilidad de atención: ${hoursDisplay.summaryText}`
+        : `Horarios de atención: ${hoursDisplay.summaryText}`
+    );
   }
+  if (hoursDisplay.availabilityMessage) {
+    contactBullets.push(hoursDisplay.availabilityMessage);
+  }
+  contactBullets.push(
+    hoursDisplay.platformAlwaysAvailableMessage ||
+      `Disponibilidad de la plataforma: ${s.brandName} funciona en línea las 24 horas, independientemente del horario de atención por WhatsApp.`
+  );
   if (contactBullets.length > 0 || s.supportInfoText) {
     sections.push({
       id: 'contacto',
-      title: '8. Canales oficiales de atención y soporte',
+      title: '8. Canales oficiales de atención y disponibilidad',
       paragraphs: s.supportInfoText
         ? [s.supportInfoText]
         : [
